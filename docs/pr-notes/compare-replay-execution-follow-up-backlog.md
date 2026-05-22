@@ -18,7 +18,7 @@ Next action: add a UI smoke or browser test that creates a mock session, runs Co
 
 ## P2: Preserve Original Adapter Configuration More Explicitly
 
-Residual risk: new sessions record adapter metadata on user prompt events, and older sessions infer adapter from injection events. Sessions with neither artifact fall back to `default`, which is conservative but less explicit.
+Residual risk: new sessions now record resolved adapter metadata on user prompt events when the adapter registry can resolve it, and older sessions infer adapter from execution envelope events. Sessions with neither artifact still fall back to `default`, which is conservative but less explicit than first-class run metadata.
 
 Beads: `idea-1-3c8`
 

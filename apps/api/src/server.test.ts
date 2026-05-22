@@ -70,6 +70,27 @@ describe("api", () => {
     });
   });
 
+  it("advertises the resolved default adapter in config", async () => {
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store: createStore(":memory:"),
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "mock"
+      })
+    });
+
+    const response = await app.inject({ method: "GET", url: "/api/config" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      availableAdapters: ["default", "mock"],
+      defaultAdapter: "mock"
+    });
+  });
+
   it("returns the latest local eval report summary", async () => {
     const evalReportDir = mkdtempSync(join(tmpdir(), "signal-recycler-eval-report-"));
     writeFileSync(
@@ -660,6 +681,40 @@ describe("api", () => {
     expect(candidate.confidence).toBe("high");
     expect(events.json().map((event: { category: string }) => event.category)).toEqual(
       expect.arrayContaining(["codex_event", "classifier_result", "rule_candidate"])
+    );
+  });
+
+  it("records the resolved adapter identity for default session run artifacts", async () => {
+    const store = createStore(":memory:");
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "mock"
+      })
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: {} });
+    const id = session.json().id;
+
+    const run = await app.inject({
+      method: "POST",
+      url: `/api/sessions/${id}/run`,
+      payload: { prompt: "Resolve the default adapter." }
+    });
+
+    expect(run.statusCode).toBe(200);
+    expect(store.listEvents(id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          title: "User prompt",
+          metadata: expect.objectContaining({ adapter: "mock" })
+        })
+      ])
     );
   });
 
@@ -1790,6 +1845,54 @@ describe("api", () => {
       memoryIds: [rule.id]
     });
     expect(withoutMemoryEvents.some((event) => event.category === "memory_retrieval")).toBe(false);
+  });
+
+  it("does not let compare legs create or approve project memory", async () => {
+    const store = createStore(":memory:");
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {
+          mock: {
+            id: "mock",
+            run: async () => ({
+              finalResponse:
+                "I tried npm install and it failed. The user corrected me to use pnpm test instead.",
+              items: [{ type: "message", text: "npm failed" }]
+            })
+          }
+        }
+      })
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: { title: "Compare only" } });
+    const id = session.json().id;
+    store.createEvent({
+      sessionId: id,
+      category: "codex_event",
+      title: "User prompt",
+      body: "Replay the package manager validation.",
+      metadata: { phase: "input", adapter: "mock" }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(200);
+    expect(compare.json().withMemory.result.candidateRules).toEqual([]);
+    expect(compare.json().withoutMemory.result.candidateRules).toEqual([]);
+    expect(store.listRules(TEST_APP_OPTIONS.projectId)).toEqual([]);
+    const childEventCategories = [
+      ...store.listEvents(compare.json().withMemory.session.id),
+      ...store.listEvents(compare.json().withoutMemory.session.id)
+    ].map((event) => event.category);
+    expect(childEventCategories).not.toContain("rule_candidate");
+    expect(childEventCategories).not.toContain("rule_auto_approved");
   });
 
   it("infers legacy compare adapters only from execution events", async () => {

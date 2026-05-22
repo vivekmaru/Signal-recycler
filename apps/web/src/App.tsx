@@ -334,6 +334,7 @@ export function App() {
             {route === "session" ? (
               <SessionDetailView
                 availableAdapters={data.config?.availableAdapters ?? ["default"]}
+                defaultAdapter={data.config?.defaultAdapter ?? "codex_sdk"}
                 events={sessionDetailEvents}
                 eventsError={sessionDetailError}
                 eventsLoading={sessionDetailLoading}

@@ -18,6 +18,7 @@ export type ApiConfig = {
   workingDirectory: string;
   workingDirectoryBasename: string;
   availableAdapters: AgentAdapter[];
+  defaultAdapter: Exclude<AgentAdapter, "default">;
   database: {
     basename: string | null;
     isSmoke: boolean;

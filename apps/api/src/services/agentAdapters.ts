@@ -7,6 +7,7 @@ type ResolvableAgentAdapter = Exclude<AgentAdapterId, "default">;
 export type AgentAdapterRegistry = {
   resolve(id: AgentAdapterId): AgentAdapter;
   listAvailable(): AgentAdapterId[];
+  defaultAdapterId(): ResolvableAgentAdapter;
 };
 
 export function createAgentAdapterRegistry(options: {
@@ -20,6 +21,9 @@ export function createAgentAdapterRegistry(options: {
   };
 
   return {
+    defaultAdapterId() {
+      return options.defaultAdapter;
+    },
     listAvailable() {
       const configured = (Object.entries(adapters) as Array<[ResolvableAgentAdapter, AgentAdapter | undefined]>)
         .filter(([, adapter]) => adapter !== undefined)

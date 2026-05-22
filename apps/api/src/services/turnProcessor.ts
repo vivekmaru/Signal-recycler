@@ -19,6 +19,7 @@ export type ProcessTurnInput = {
   prompt: string;
   adapter?: AgentAdapterId;
   memoryMode?: "with_memory" | "without_memory";
+  learningMode?: "enabled" | "disabled";
   agentAdapterRegistry?: AgentAdapterRegistry;
   contextIndexStore?: ContextIndexStore;
   getContextIndexStore?: () => ContextIndexStore | null;
@@ -40,6 +41,10 @@ export async function processTurn(input: ProcessTurnInput): Promise<{
     body: turn.finalResponse,
     metadata: { items: turn.items.length }
   });
+
+  if (input.learningMode === "disabled") {
+    return { finalResponse: turn.finalResponse, items: turn.items, candidateRules: [] };
+  }
 
   const classification = await classifyTurn({
     prompt: input.prompt,

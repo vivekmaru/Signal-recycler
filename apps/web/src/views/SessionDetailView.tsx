@@ -12,7 +12,13 @@ import { Timeline } from "../components/Timeline";
 import { groupCandidateEvents, type CandidateEventGroup } from "../lib/eventPresenters";
 import { formatDateTime, formatTokenDelta } from "../lib/format";
 import { summarizeSdkSession } from "../lib/sdkEventPresenters";
-import { buildMemoryPreviewRows, runAdapterOptions } from "../lib/sessionRunPresenters";
+import {
+  buildMemoryPreviewRows,
+  compareAdapterSupported,
+  runAdapterOptions,
+  sessionExecutionArtifactFromEvents,
+  type SessionExecutionArtifact
+} from "../lib/sessionRunPresenters";
 import { summarizeSession } from "../lib/sessionPresenters";
 import type { InspectorSelection } from "../types";
 
@@ -33,6 +39,7 @@ export function SessionDetailView({
   eventsError,
   memories,
   availableAdapters,
+  defaultAdapter,
   runRunning,
   runError,
   onBack,
@@ -48,6 +55,7 @@ export function SessionDetailView({
   eventsError: string | null;
   memories: MemoryRecord[];
   availableAdapters: AgentAdapter[];
+  defaultAdapter: Exclude<AgentAdapter, "default">;
   runRunning: boolean;
   runError: string | null;
   onBack: () => void;
@@ -92,9 +100,9 @@ export function SessionDetailView({
   const contextEvents = events.filter((event) => contextCategories.has(event.category));
   const candidateGroups = groupCandidateEvents(events);
   const candidateEventCount = candidateGroups.reduce((count, group) => count + group.events.length, 0);
-  const executionArtifact = useMemo(() => sessionExecutionArtifact(events), [events]);
+  const executionArtifact = useMemo(() => sessionExecutionArtifactFromEvents(events), [events]);
   const canReplay = Boolean(executionArtifact);
-  const canCompare = executionArtifact?.adapter === "mock" || executionArtifact?.adapter === "codex_cli";
+  const canCompare = compareAdapterSupported(executionArtifact?.adapter ?? null, defaultAdapter);
   const actionRunning = compareRunning || replayRunning;
   const selection: InspectorSelection =
     inspectorMode === "memory" && selectedMemory
@@ -1116,33 +1124,6 @@ function metadataScalar(value: unknown): string | null {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return null;
-}
-
-type SessionExecutionArtifact = {
-  adapter: AgentAdapter;
-};
-
-function sessionExecutionArtifact(events: TimelineEvent[]): SessionExecutionArtifact | null {
-  const promptEvent = [...events]
-    .reverse()
-    .find((event) => event.category === "codex_event" && event.title === "User prompt" && event.body.trim());
-  if (!promptEvent) return null;
-
-  return {
-    adapter: adapterFromMetadata(promptEvent.metadata["adapter"]) ?? inferAdapterFromEvents(events) ?? "default"
-  };
-}
-
-function inferAdapterFromEvents(events: TimelineEvent[]): AgentAdapter | null {
-  for (const event of [...events].reverse()) {
-    const adapter = adapterFromMetadata(event.metadata["adapter"]);
-    if (adapter) return adapter;
-  }
-  return null;
-}
-
-function adapterFromMetadata(value: unknown): AgentAdapter | null {
-  return value === "default" || value === "mock" || value === "codex_sdk" || value === "codex_cli" ? value : null;
 }
 
 function errorMessage(error: unknown): string {

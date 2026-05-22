@@ -55,12 +55,13 @@ export async function registerSessionRoutes(
     }
 
     const parsed = runRequestSchema.parse(request.body);
+    const artifactAdapter = adapterArtifactIdentity(parsed.adapter, options);
     options.store.createEvent({
       sessionId: id,
       category: "codex_event",
       title: "User prompt",
       body: parsed.prompt,
-      metadata: { phase: "input", adapter: parsed.adapter }
+      metadata: { phase: "input", adapter: artifactAdapter }
     });
 
     try {
@@ -112,7 +113,8 @@ export async function registerSessionRoutes(
     }
 
     const parsed = sessionExecutionRequestSchema.parse(request.body ?? {});
-    const adapter = parsed.adapter ?? artifact.adapter;
+    const requestedAdapter = parsed.adapter ?? artifact.adapter;
+    const adapter = adapterArtifactIdentity(requestedAdapter, options);
     const replaySession = options.store.createSession({
       projectId,
       title: prefixedSessionTitle("Replay", session.title)
@@ -135,7 +137,7 @@ export async function registerSessionRoutes(
         request,
         sessionId: replaySession.id,
         prompt: artifact.prompt,
-        adapter,
+        adapter: requestedAdapter,
         memoryMode: "with_memory"
       });
       options.store.createEvent({
@@ -176,10 +178,10 @@ export async function registerSessionRoutes(
     }
 
     const parsed = sessionExecutionRequestSchema.parse(request.body ?? {});
-    const adapter = parsed.adapter ?? artifact.adapter;
+    const requestedAdapter = parsed.adapter ?? artifact.adapter;
     let resolvedAdapter: Exclude<AgentAdapter, "default">;
     try {
-      resolvedAdapter = resolveRuntimeAdapter(adapter, options);
+      resolvedAdapter = resolveRuntimeAdapter(requestedAdapter, options);
     } catch (error) {
       const message = (error as Error).message;
       request.log.error({ err: error }, "Compare adapter resolution failed");
@@ -206,7 +208,7 @@ export async function registerSessionRoutes(
         sourceSessionId: id,
         sessionId: withMemorySession.id,
         prompt: artifact.prompt,
-        adapter,
+        adapter: resolvedAdapter,
         mode: "with_memory"
       });
       withoutMemorySession = options.store.createSession({
@@ -219,7 +221,7 @@ export async function registerSessionRoutes(
         sourceSessionId: id,
         sessionId: withoutMemorySession.id,
         prompt: artifact.prompt,
-        adapter,
+        adapter: resolvedAdapter,
         mode: "without_memory"
       });
       options.store.createEvent({
@@ -236,7 +238,7 @@ export async function registerSessionRoutes(
       return {
         sourceSessionId: id,
         prompt: artifact.prompt,
-        adapter,
+        adapter: resolvedAdapter,
         withMemory: { session: withMemorySession, result: withMemory },
         withoutMemory: { session: withoutMemorySession, result: withoutMemory },
         summary: {
@@ -358,6 +360,14 @@ function resolveRuntimeAdapter(adapter: AgentAdapter, options: RouteOptions): Ex
   return adapter;
 }
 
+function adapterArtifactIdentity(adapter: AgentAdapter, options: RouteOptions): AgentAdapter {
+  try {
+    return resolveRuntimeAdapter(adapter, options);
+  } catch {
+    return adapter;
+  }
+}
+
 function prefixedSessionTitle(prefix: string, title: string): string {
   return `${prefix}: ${title}`.slice(0, 120);
 }
@@ -390,7 +400,8 @@ async function runCompareLeg(input: {
       sessionId: input.sessionId,
       prompt: input.prompt,
       adapter: input.adapter,
-      memoryMode: input.mode
+      memoryMode: input.mode,
+      learningMode: "disabled"
     });
   } catch (error) {
     const message = (error as Error).message;
@@ -417,6 +428,7 @@ async function runSessionArtifact(input: {
   prompt: string;
   adapter: AgentAdapter;
   memoryMode: "with_memory" | "without_memory";
+  learningMode?: "enabled" | "disabled";
 }) {
   return processTurn({
     store: input.options.store,
@@ -426,6 +438,7 @@ async function runSessionArtifact(input: {
     prompt: input.prompt,
     adapter: input.adapter,
     memoryMode: input.memoryMode,
+    ...(input.learningMode ? { learningMode: input.learningMode } : {}),
     workingDirectory: input.options.workingDirectory,
     getContextIndexStore: () => {
       const contextIndexStore = input.options.contextIndexStore.get();
