@@ -45,6 +45,10 @@ The implementation keeps the path local-first, upgrades the detail events endpoi
 - PR #40 follow-up closes lagging SSE streams when writes hit backpressure instead of allowing unbounded response buffering.
 - PR #40 follow-up preserves native `EventSource` reconnect behavior for transient stream errors and falls back to polling only when the stream is closed or unavailable.
 - PR #40 follow-up adds explicit priority labels to every follow-up backlog entry.
+- PR #40 follow-up emits SSE `id:` fields and honors `Last-Event-ID` so reconnects can resume after the last received event.
+- PR #40 follow-up bounds stream dedupe state to the initial subscribe/snapshot overlap window.
+- PR #40 follow-up batches streamed timeline events on the client instead of applying one React state update per replayed event.
+- PR #40 follow-up keeps stream-mode effects independent from polling cadence changes.
 
 ## Reviewer Focus Areas
 
@@ -54,6 +58,9 @@ The implementation keeps the path local-first, upgrades the detail events endpoi
 - Confirm transient `EventSource` errors are allowed to reconnect before downgrading to polling.
 - Confirm an SSE subscriber failure cannot turn a successfully persisted event into an API failure.
 - Confirm slow SSE clients do not accumulate unbounded buffered frames.
+- Confirm SSE reconnects send `Last-Event-ID` and avoid replaying the full session history.
+- Confirm large initial SSE replays are batched on the client rather than applied as one state update per event.
+- Confirm active/idle polling cadence changes do not tear down a healthy EventSource.
 - Confirm active new sessions and continued sessions both receive fast polling.
 - Confirm idle sessions back off instead of staying on active-run cadence forever.
 - Confirm event lists do not visibly reset on every polling tick.
@@ -68,9 +75,7 @@ The implementation keeps the path local-first, upgrades the detail events endpoi
 ## Verification Commands And Results
 
 - `pnpm --filter @signal-recycler/api test -- server.test.ts --runInBand`
-  - Result: passed, 22 files / 204 tests. Includes SSE future-event delivery regression.
-- `pnpm --filter @signal-recycler/api test -- store.test.ts server.test.ts --runInBand`
-  - Result: passed, 22 files / 205 tests. Includes subscriber failure isolation coverage.
+  - Result: passed, 22 files / 206 tests. Includes SSE future-event delivery, subscriber failure isolation, backpressure closure, and Last-Event-ID replay coverage.
 - `pnpm --filter @signal-recycler/web test -- sessionDetailPolling.test.ts`
   - Result: passed, 9 files / 51 tests. Includes stream preference and polling fallback mode coverage.
 - `pnpm --filter @signal-recycler/api type-check`
@@ -78,7 +83,7 @@ The implementation keeps the path local-first, upgrades the detail events endpoi
 - `pnpm --filter @signal-recycler/web type-check`
   - Result: passed.
 - `pnpm test`
-  - Result: passed, CLI 32 tests, API 204 tests, Web 51 tests.
+  - Result: passed, CLI 32 tests, API 206 tests, Web 51 tests.
 - `pnpm type-check`
   - Result: passed across CLI, shared, API, and Web.
 - `pnpm build`

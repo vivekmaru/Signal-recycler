@@ -18,9 +18,9 @@ Beads:
 
 Priority label: `P1` (completed in this slice).
 
-Result: `/api/sessions/:id/events` no longer ends SSE responses after the initial snapshot. It subscribes to future events for the session until the client disconnects.
+Result: `/api/sessions/:id/events` no longer ends SSE responses after the initial snapshot. It subscribes to future events for the session until the client disconnects, emits SSE event ids for reconnect resumption, and bounds dedupe state to the initial subscribe/snapshot overlap window.
 
-Verification: `pnpm --filter @signal-recycler/api test -- server.test.ts --runInBand` covers initial snapshot plus future-event delivery, and browser smoke confirmed Session Detail rendered a mock run event without a page reload.
+Verification: `pnpm --filter @signal-recycler/api test -- server.test.ts --runInBand` covers initial snapshot, future-event delivery, backpressure closure, and `Last-Event-ID` replay; browser smoke confirmed Session Detail rendered a mock run event without a page reload.
 
 Residual risk: the broadcaster is in-process. Events written by another process directly into SQLite are not pushed through existing SSE connections.
 

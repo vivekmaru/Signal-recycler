@@ -147,6 +147,7 @@ export function App() {
     eventSourceAvailable: typeof EventSource !== "undefined",
     streamFailed: sessionDetailStreamFailed
   });
+  const sessionDetailPollMsForEffect = sessionDetailSync === "poll" ? sessionDetailPollMs : null;
   const sessionDetailRunError =
     sessionRunErrorSessionId === selectedSessionIdForDetail ? sessionRunError : null;
   useEffect(() => {
@@ -161,6 +162,8 @@ export function App() {
     let cancelled = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let eventSource: EventSource | null = null;
+    let streamFlushTimeout: ReturnType<typeof setTimeout> | undefined;
+    const pendingStreamEvents: TimelineEvent[] = [];
     const sessionId = selectedSessionIdForDetail;
     let initialFetchSettled = sessionDetailLoadedSessionId === sessionId;
     let hasLoadedSelectedSession = sessionDetailLoadedSessionId === sessionId;
@@ -188,11 +191,18 @@ export function App() {
 
     async function pollEvents() {
       await loadEvents();
-      if (!cancelled && sessionDetailPollMs !== null) {
+      if (!cancelled && sessionDetailPollMsForEffect !== null) {
         timeout = setTimeout(() => {
           void pollEvents();
-        }, sessionDetailPollMs);
+        }, sessionDetailPollMsForEffect);
       }
+    }
+
+    function flushStreamEvents() {
+      streamFlushTimeout = undefined;
+      if (cancelled || pendingStreamEvents.length === 0) return;
+      const events = pendingStreamEvents.splice(0, pendingStreamEvents.length);
+      setSessionDetailEvents((currentEvents) => upsertTimelineEvents(currentEvents, events));
     }
 
     if (sessionDetailSync === "stream") {
@@ -207,7 +217,8 @@ export function App() {
         eventSource.onmessage = (message) => {
           if (cancelled) return;
           const event = JSON.parse(message.data) as TimelineEvent;
-          setSessionDetailEvents((currentEvents) => upsertTimelineEvent(currentEvents, event));
+          pendingStreamEvents.push(event);
+          streamFlushTimeout ??= setTimeout(flushStreamEvents, 0);
           setSessionDetailError(null);
           setSessionDetailLoadedSessionId(sessionId);
           initialFetchSettled = true;
@@ -229,9 +240,10 @@ export function App() {
     return () => {
       cancelled = true;
       if (timeout) clearTimeout(timeout);
+      if (streamFlushTimeout) clearTimeout(streamFlushTimeout);
       eventSource?.close();
     };
-  }, [selectedSessionIdForDetail, sessionDetailPollMs, sessionDetailReloadKey, sessionDetailSync]);
+  }, [selectedSessionIdForDetail, sessionDetailPollMsForEffect, sessionDetailReloadKey, sessionDetailSync]);
 
   useEffect(() => {
     setSessionDetailEvents([]);
@@ -342,14 +354,22 @@ export function App() {
   );
 }
 
-function upsertTimelineEvent(events: TimelineEvent[], nextEvent: TimelineEvent): TimelineEvent[] {
-  const existingIndex = events.findIndex((event) => event.id === nextEvent.id);
-  if (existingIndex >= 0) {
-    const nextEvents = [...events];
-    nextEvents[existingIndex] = nextEvent;
-    return nextEvents;
+function upsertTimelineEvents(events: TimelineEvent[], nextEvents: TimelineEvent[]): TimelineEvent[] {
+  if (nextEvents.length === 0) return events;
+  const eventIndexes = new Map(events.map((event, index) => [event.id, index]));
+  const mergedEvents = [...events];
+
+  for (const nextEvent of nextEvents) {
+    const existingIndex = eventIndexes.get(nextEvent.id);
+    if (existingIndex !== undefined) {
+      mergedEvents[existingIndex] = nextEvent;
+    } else {
+      eventIndexes.set(nextEvent.id, mergedEvents.length);
+      mergedEvents.push(nextEvent);
+    }
   }
-  return [...events, nextEvent];
+
+  return mergedEvents;
 }
 
 function ErrorBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {

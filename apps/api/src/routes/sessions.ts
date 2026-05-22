@@ -101,7 +101,8 @@ export async function registerSessionRoutes(
         "Cache-Control": "no-cache",
         Connection: "keep-alive"
       });
-      const writtenEventIds = new Set<string>();
+      const bootstrapEventIds = new Set<string>();
+      let bootstrapping = true;
       let closed = false;
       let unsubscribe: () => void = () => undefined;
       const closeStream = () => {
@@ -113,19 +114,36 @@ export async function registerSessionRoutes(
         }
       };
       const writeEvent = (event: ReturnType<typeof options.store.listEvents>[number]) => {
-        if (closed || writtenEventIds.has(event.id)) return;
-        writtenEventIds.add(event.id);
-        const canContinue = reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+        if (closed) return;
+        if (bootstrapping) {
+          if (bootstrapEventIds.has(event.id)) return;
+          bootstrapEventIds.add(event.id);
+        }
+        const canContinue = reply.raw.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`);
         if (!canContinue) closeStream();
       };
       unsubscribe = options.store.subscribeToSessionEvents(id, writeEvent);
       request.raw.on("close", closeStream);
-      for (const event of options.store.listEvents(id)) {
+      const lastEventId = lastEventIdHeaderValue(request.headers["last-event-id"]);
+      for (const event of eventsAfterLastEventId(options.store.listEvents(id), lastEventId)) {
         if (closed) break;
         writeEvent(event);
       }
+      bootstrapEventIds.clear();
+      bootstrapping = false;
       return reply;
     }
     return options.store.listEvents(id);
   });
+}
+
+function lastEventIdHeaderValue(header: string | string[] | undefined): string | null {
+  if (Array.isArray(header)) return header[0] ?? null;
+  return header ?? null;
+}
+
+function eventsAfterLastEventId<T extends { id: string }>(events: T[], lastEventId: string | null): T[] {
+  if (!lastEventId) return events;
+  const lastEventIndex = events.findIndex((event) => event.id === lastEventId);
+  return lastEventIndex >= 0 ? events.slice(lastEventIndex + 1) : events;
 }
