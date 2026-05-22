@@ -16,6 +16,8 @@ Beads:
 
 ## Completed P1: Replace Short-Lived SSE With True Event Streaming
 
+Priority label: `P1` (completed in this slice).
+
 Result: `/api/sessions/:id/events` no longer ends SSE responses after the initial snapshot. It subscribes to future events for the session until the client disconnects.
 
 Verification: `pnpm --filter @signal-recycler/api test -- server.test.ts --runInBand` covers initial snapshot plus future-event delivery, and browser smoke confirmed Session Detail rendered a mock run event without a page reload.
@@ -26,11 +28,15 @@ Concrete next action: leave cross-process event notification out of this slice u
 
 ## P2: Make Polling Cadence Configurable Or Adaptive
 
+Priority label: `P2`.
+
 Residual risk: active and idle intervals are fixed constants.
 
 Concrete next action: expose interval policy through a small config object or derive a backoff sequence after consecutive unchanged event responses.
 
 ## P2: Add Browser-Level Live-Run Regression Coverage
+
+Priority label: `P2`.
 
 Residual risk: pure tests cover polling policy and API-level SSE delivery, but browser-level live-run regression coverage is still manual.
 

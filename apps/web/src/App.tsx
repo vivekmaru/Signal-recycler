@@ -216,8 +216,10 @@ export function App() {
         };
         eventSource.onerror = () => {
           if (cancelled) return;
-          eventSource?.close();
-          setSessionDetailStreamFailed(true);
+          if (eventSource?.readyState === EventSource.CLOSED) {
+            eventSource.close();
+            setSessionDetailStreamFailed(true);
+          }
         };
       })();
     } else if (sessionDetailSync === "poll") {

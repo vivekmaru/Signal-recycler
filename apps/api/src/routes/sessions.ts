@@ -102,14 +102,26 @@ export async function registerSessionRoutes(
         Connection: "keep-alive"
       });
       const writtenEventIds = new Set<string>();
-      const writeEvent = (event: ReturnType<typeof options.store.listEvents>[number]) => {
-        if (writtenEventIds.has(event.id)) return;
-        writtenEventIds.add(event.id);
-        reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+      let closed = false;
+      let unsubscribe: () => void = () => undefined;
+      const closeStream = () => {
+        if (closed) return;
+        closed = true;
+        unsubscribe();
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+          reply.raw.end();
+        }
       };
-      const unsubscribe = options.store.subscribeToSessionEvents(id, writeEvent);
-      request.raw.on("close", unsubscribe);
+      const writeEvent = (event: ReturnType<typeof options.store.listEvents>[number]) => {
+        if (closed || writtenEventIds.has(event.id)) return;
+        writtenEventIds.add(event.id);
+        const canContinue = reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+        if (!canContinue) closeStream();
+      };
+      unsubscribe = options.store.subscribeToSessionEvents(id, writeEvent);
+      request.raw.on("close", closeStream);
       for (const event of options.store.listEvents(id)) {
+        if (closed) break;
         writeEvent(event);
       }
       return reply;

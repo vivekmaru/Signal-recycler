@@ -183,7 +183,11 @@ export function createStore(path: string) {
         event.createdAt
       );
       for (const listener of sessionEventSubscribers.get(event.sessionId) ?? []) {
-        listener(event);
+        try {
+          listener(event);
+        } catch (error) {
+          console.warn("[signal-recycler] Session event subscriber failed", error);
+        }
       }
       return event;
     },

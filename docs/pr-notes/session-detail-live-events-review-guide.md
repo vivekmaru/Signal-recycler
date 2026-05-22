@@ -41,12 +41,19 @@ The implementation keeps the path local-first, upgrades the detail events endpoi
 - Keeps populated timelines visible through transient background poll failures.
 - Treats selected optimistic new-session runs as active even when another continued run is also in flight.
 - Tracks successful detail event loads by selected session id instead of event count, so previous-session events cannot mask first-load failures and empty sessions remain successfully loaded.
+- PR #40 follow-up isolates store subscriber failures from the event persistence path.
+- PR #40 follow-up closes lagging SSE streams when writes hit backpressure instead of allowing unbounded response buffering.
+- PR #40 follow-up preserves native `EventSource` reconnect behavior for transient stream errors and falls back to polling only when the stream is closed or unavailable.
+- PR #40 follow-up adds explicit priority labels to every follow-up backlog entry.
 
 ## Reviewer Focus Areas
 
 - Confirm Session Detail now polls the detail events endpoint directly.
 - Confirm Session Detail prefers the SSE stream when available.
 - Confirm stream failures or missing `EventSource` fall back to polling.
+- Confirm transient `EventSource` errors are allowed to reconnect before downgrading to polling.
+- Confirm an SSE subscriber failure cannot turn a successfully persisted event into an API failure.
+- Confirm slow SSE clients do not accumulate unbounded buffered frames.
 - Confirm active new sessions and continued sessions both receive fast polling.
 - Confirm idle sessions back off instead of staying on active-run cadence forever.
 - Confirm event lists do not visibly reset on every polling tick.
@@ -62,6 +69,8 @@ The implementation keeps the path local-first, upgrades the detail events endpoi
 
 - `pnpm --filter @signal-recycler/api test -- server.test.ts --runInBand`
   - Result: passed, 22 files / 204 tests. Includes SSE future-event delivery regression.
+- `pnpm --filter @signal-recycler/api test -- store.test.ts server.test.ts --runInBand`
+  - Result: passed, 22 files / 205 tests. Includes subscriber failure isolation coverage.
 - `pnpm --filter @signal-recycler/web test -- sessionDetailPolling.test.ts`
   - Result: passed, 9 files / 51 tests. Includes stream preference and polling fallback mode coverage.
 - `pnpm --filter @signal-recycler/api type-check`
