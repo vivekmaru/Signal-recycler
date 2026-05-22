@@ -2,15 +2,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
 import { chromium } from "playwright";
 
 const host = "127.0.0.1";
 const repoRoot = process.cwd();
-const apiPort = await freePort();
-const webPort = await freePort();
-const apiBase = `http://${host}:${apiPort}`;
-const webBase = `http://${host}:${webPort}`;
 const tempDir = await mkdtemp(join(tmpdir(), "signal-recycler-compare-replay-"));
 const dbPath = join(tempDir, "signal-recycler-smoke.sqlite");
 const processes = [];
@@ -18,22 +13,24 @@ const consoleMessages = [];
 
 try {
   const api = startProcess("pnpm", ["--filter", "@signal-recycler/api", "exec", "tsx", "src/server.ts"], {
-    PORT: String(apiPort),
+    PORT: "0",
     SIGNAL_RECYCLER_DB: dbPath,
     SIGNAL_RECYCLER_PROJECT_ID: "compare-replay-smoke",
     SIGNAL_RECYCLER_WORKDIR: repoRoot
   });
   processes.push(api);
+  const apiBase = await waitForProcessUrl(api, /Signal Recycler API listening on (http:\/\/127\.0\.0\.1:\d+)/);
   await waitForJson(`${apiBase}/health`);
 
   const web = startProcess(
     "pnpm",
-    ["--filter", "@signal-recycler/web", "exec", "vite", "--host", host, "--port", String(webPort), "--strictPort"],
+    ["--filter", "@signal-recycler/web", "exec", "vite", "--host", host, "--port", "0"],
     {
       SIGNAL_RECYCLER_API_URL: apiBase
     }
   );
   processes.push(web);
+  const webBase = await waitForProcessUrl(web, /Local:\s+(http:\/\/127\.0\.0\.1:\d+\/?)/);
   await waitForText(webBase);
 
   await request(apiBase, "/api/memories", {
@@ -166,8 +163,15 @@ function startProcess(command, args, env) {
     env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", "pipe"]
   });
-  child.stdout.on("data", (chunk) => process.stdout.write(`[${args.at(-1) ?? command}] ${chunk}`));
-  child.stderr.on("data", (chunk) => process.stderr.write(`[${args.at(-1) ?? command}] ${chunk}`));
+  child.output = "";
+  child.stdout.on("data", (chunk) => {
+    child.output += chunk.toString();
+    process.stdout.write(`[${args.at(-1) ?? command}] ${chunk}`);
+  });
+  child.stderr.on("data", (chunk) => {
+    child.output += chunk.toString();
+    process.stderr.write(`[${args.at(-1) ?? command}] ${chunk}`);
+  });
   child.on("exit", (code, signal) => {
     if (code !== 0 && signal !== "SIGTERM") {
       consoleMessages.push(`${command} ${args.join(" ")} exited with ${code ?? signal}`);
@@ -176,20 +180,16 @@ function startProcess(command, args, env) {
   return child;
 }
 
+async function waitForProcessUrl(child, pattern) {
+  return waitFor(() => {
+    const match = child.output.match(pattern);
+    if (!match?.[1]) throw new Error("Waiting for process URL.");
+    return match[1].replace(/\/$/, "");
+  });
+}
+
 async function stopProcess(child) {
   if (child.exitCode !== null) return;
   child.kill("SIGTERM");
   await new Promise((resolve) => child.once("exit", resolve));
-}
-
-async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, host, resolve);
-  });
-  const address = server.address();
-  await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-  if (!address || typeof address === "string") throw new Error("Unable to allocate a free port.");
-  return address.port;
 }
