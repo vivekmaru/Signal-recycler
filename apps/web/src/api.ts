@@ -221,11 +221,100 @@ export async function resetMemory(): Promise<{
 
 export async function exportPlaybook(): Promise<string> {
   const response = await fetch("/api/playbook/export");
-  if (!response.ok) throw new Error(await response.text());
+  if (!response.ok) throw await ApiError.fromResponse(response);
   return response.text();
 }
 
+export class ApiError extends Error {
+  readonly status: number;
+  readonly statusText: string;
+  readonly userMessage: string;
+  readonly debugDetail: string;
+  readonly responseBody: string;
+  readonly payload: unknown;
+
+  private constructor(input: {
+    status: number;
+    statusText: string;
+    userMessage: string;
+    debugDetail: string;
+    responseBody: string;
+    payload: unknown;
+  }) {
+    super(input.userMessage);
+    this.name = "ApiError";
+    this.status = input.status;
+    this.statusText = input.statusText;
+    this.userMessage = input.userMessage;
+    this.debugDetail = input.debugDetail;
+    this.responseBody = input.responseBody;
+    this.payload = input.payload;
+  }
+
+  static async fromResponse(response: Response): Promise<ApiError> {
+    const responseBody = await response.text();
+    const payload = parseErrorPayload(responseBody, response.headers.get("content-type"));
+    const userMessage = conciseErrorMessage(payload) ?? statusErrorMessage(response);
+    const debugDetail = debugErrorDetail(payload, responseBody, response);
+    return new ApiError({
+      status: response.status,
+      statusText: response.statusText,
+      userMessage,
+      debugDetail,
+      responseBody,
+      payload
+    });
+  }
+}
+
 async function readJson<T>(response: Response): Promise<T> {
-  if (!response.ok) throw new Error(await response.text());
+  if (!response.ok) throw await ApiError.fromResponse(response);
   return response.json() as Promise<T>;
+}
+
+function parseErrorPayload(responseBody: string, contentType: string | null): unknown {
+  const body = responseBody.trim();
+  if (!body) return null;
+  if (!contentType?.includes("json") && !body.startsWith("{") && !body.startsWith("[")) return null;
+
+  try {
+    return JSON.parse(body) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function conciseErrorMessage(payload: unknown): string | null {
+  if (!isRecord(payload)) return null;
+
+  const directMessage = firstString(payload, ["error", "message", "title"]);
+  if (directMessage) return directMessage;
+
+  const nestedError = payload["error"];
+  if (isRecord(nestedError)) return firstString(nestedError, ["message", "title", "code"]);
+
+  return null;
+}
+
+function debugErrorDetail(payload: unknown, responseBody: string, response: Response): string {
+  if (responseBody.trim()) return responseBody;
+  if (payload !== null) return JSON.stringify(payload);
+  return statusErrorMessage(response);
+}
+
+function statusErrorMessage(response: Response): string {
+  const statusText = response.statusText ? ` ${response.statusText}` : "";
+  return `Request failed with status ${response.status}${statusText}.`;
+}
+
+function firstString(record: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
