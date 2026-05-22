@@ -13,6 +13,7 @@
     "eval:live": "pnpm --filter @signal-recycler/api eval:live",
     "smoke:demo": "node scripts/smoke-demo.mjs",
     "smoke:memory": "node scripts/smoke-memory-retrieval.mjs",
+    "smoke:compare-replay": "node scripts/smoke-compare-replay.mjs",
     "codex:install": "node scripts/codex-config.mjs install",
     "codex:uninstall": "node scripts/codex-config.mjs uninstall",
     "cli": "pnpm --filter @signal-recycler/cli dev --",
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "@types/node": "^25.0.0",
+    "playwright": "^1.60.0",
     "typescript": "^5.9.3",
     "vitest": "^4.0.15"
   }
