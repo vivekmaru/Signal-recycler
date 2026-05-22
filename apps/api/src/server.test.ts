@@ -165,6 +165,48 @@ describe("api", () => {
     });
   });
 
+  it("uses the configured workdir as the default eval report directory", async () => {
+    const workingDirectory = mkdtempSync(join(tmpdir(), "signal-recycler-workdir-eval-report-"));
+    const evalReportDir = join(workingDirectory, ".signal-recycler/evals");
+    mkdirSync(evalReportDir, { recursive: true });
+    writeFileSync(
+      join(evalReportDir, "latest.json"),
+      JSON.stringify({
+        generatedAt: "2026-05-20T01:02:03.000Z",
+        mode: "local",
+        status: "pass",
+        metrics: [],
+        suites: [
+          {
+            id: "context-index",
+            title: "Context Index Retrieval",
+            status: "pass",
+            metrics: [],
+            cases: []
+          }
+        ]
+      }),
+      "utf8"
+    );
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      workingDirectory,
+      store: createStore(":memory:"),
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      }
+    });
+
+    const response = await app.inject({ method: "GET", url: "/api/evals/report" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      available: true,
+      reportPath: join(evalReportDir, "latest.json"),
+      suites: [{ id: "context-index" }]
+    });
+  });
+
   it("returns a validation error for unreadable eval report JSON", async () => {
     const evalReportDir = mkdtempSync(join(tmpdir(), "signal-recycler-invalid-eval-report-"));
     writeFileSync(join(evalReportDir, "latest.json"), "{not-json", "utf8");
