@@ -191,5 +191,24 @@ async function waitForProcessUrl(child, pattern) {
 async function stopProcess(child) {
   if (child.exitCode !== null) return;
   child.kill("SIGTERM");
-  await new Promise((resolve) => child.once("exit", resolve));
+  const exited = await waitForExit(child, 5000);
+  if (exited) return;
+
+  child.kill("SIGKILL");
+  await waitForExit(child, 2000);
+}
+
+async function waitForExit(child, timeoutMs) {
+  if (child.exitCode !== null) return true;
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      child.off("exit", onExit);
+      resolve(false);
+    }, timeoutMs);
+    const onExit = () => {
+      clearTimeout(timeout);
+      resolve(true);
+    };
+    child.once("exit", onExit);
+  });
 }
