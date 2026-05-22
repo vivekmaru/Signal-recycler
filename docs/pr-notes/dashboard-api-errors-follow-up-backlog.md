@@ -17,3 +17,11 @@
 ## Residual Risk
 
 - API helpers now parse common JSON error shapes. If future backend routes return a different nested error contract, the dashboard will still fall back to status-based messages until that shape is added.
+
+## Deferred Cleanup
+
+- None.
+
+## Future Phase Prerequisites
+
+- None discovered.
