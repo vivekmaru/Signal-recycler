@@ -62,6 +62,32 @@ describe("store", () => {
     expect(store.listSessions("").map((session) => session.id)).toEqual([emptyProjectSession.id]);
   });
 
+  it("keeps persisted events when a session event subscriber throws", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const store = createStore(":memory:");
+      const session = store.createSession({ projectId: "demo", title: "Demo session" });
+      store.subscribeToSessionEvents(session.id, () => {
+        throw new Error("subscriber failed");
+      });
+
+      const event = store.createEvent({
+        sessionId: session.id,
+        category: "codex_event",
+        title: "Persisted event",
+        body: "Subscriber failures should not break event persistence."
+      });
+
+      expect(store.listEvents(session.id).map((item) => item.id)).toContain(event.id);
+      expect(warn).toHaveBeenCalledWith(
+        "[signal-recycler] Session event subscriber failed",
+        expect.any(Error)
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("migrates rule rows into memory records with provenance defaults", () => {
     const store = createStore(":memory:");
 

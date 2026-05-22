@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AgentAdapter, SessionRecord, TimelineEvent } from "@signal-recycler/shared";
-import { createSession, listEvents, runSession } from "./api";
+import { createSession, listEvents, openSessionEventStream, runSession } from "./api";
 import { AppShell } from "./components/AppShell";
 import { Button } from "./components/Button";
 import { useDashboardData } from "./hooks/useDashboardData";
 import { parseAppLocation, pathForRoute } from "./lib/routes";
-import { isSessionDetailRunActive, sessionDetailPollInterval } from "./lib/sessionDetailPolling";
+import {
+  isSessionDetailRunActive,
+  sessionDetailPollInterval,
+  sessionDetailSyncMode
+} from "./lib/sessionDetailPolling";
 import { runAdapterOptions } from "./lib/sessionRunPresenters";
 import { buildDashboardMetrics } from "./lib/sessionPresenters";
 import type { AppRoute } from "./types";
@@ -32,6 +36,7 @@ export function App() {
   const [sessionDetailError, setSessionDetailError] = useState<string | null>(null);
   const [sessionDetailLoadedSessionId, setSessionDetailLoadedSessionId] = useState<string | null>(null);
   const [sessionDetailReloadKey, setSessionDetailReloadKey] = useState(0);
+  const [sessionDetailStreamFailed, setSessionDetailStreamFailed] = useState(false);
   const [sessionRunRunning, setSessionRunRunning] = useState(false);
   const [sessionRunSessionId, setSessionRunSessionId] = useState<string | null>(null);
   const [sessionRunError, setSessionRunError] = useState<string | null>(null);
@@ -42,9 +47,10 @@ export function App() {
       buildDashboardMetrics({
         sessions: data.sessions,
         events: data.events,
+        eventsBySession: data.eventsBySession,
         memories: data.memories
       }),
-    [data.events, data.memories, data.sessions]
+    [data.events, data.eventsBySession, data.memories, data.sessions]
   );
 
   const counts = useMemo(
@@ -137,6 +143,12 @@ export function App() {
     hasSelectedSession: Boolean(selectedSessionIdForDetail),
     runActive: sessionDetailRunActive
   });
+  const sessionDetailSync = sessionDetailSyncMode({
+    hasSelectedSession: Boolean(selectedSessionIdForDetail),
+    eventSourceAvailable: typeof EventSource !== "undefined",
+    streamFailed: sessionDetailStreamFailed
+  });
+  const sessionDetailPollMsForEffect = sessionDetailSync === "poll" ? sessionDetailPollMs : null;
   const sessionDetailRunError =
     sessionRunErrorSessionId === selectedSessionIdForDetail ? sessionRunError : null;
   useEffect(() => {
@@ -150,21 +162,25 @@ export function App() {
 
     let cancelled = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let eventSource: EventSource | null = null;
+    let streamFlushTimeout: ReturnType<typeof setTimeout> | undefined;
+    const pendingStreamEvents: TimelineEvent[] = [];
     const sessionId = selectedSessionIdForDetail;
     let initialFetchSettled = sessionDetailLoadedSessionId === sessionId;
     let hasLoadedSelectedSession = sessionDetailLoadedSessionId === sessionId;
     setSessionDetailError(null);
 
-    async function pollEvents() {
+    async function loadEvents(): Promise<TimelineEvent[] | null> {
       if (!initialFetchSettled) setSessionDetailLoading(true);
       try {
         const events = await listEvents(sessionId);
-        if (cancelled) return;
+        if (cancelled) return null;
         setSessionDetailEvents(events);
         setSessionDetailError(null);
         setSessionDetailLoadedSessionId(sessionId);
         initialFetchSettled = true;
         hasLoadedSelectedSession = true;
+        return events;
       } catch (error: unknown) {
         if (!cancelled) {
           initialFetchSettled = true;
@@ -173,26 +189,71 @@ export function App() {
       } finally {
         if (!cancelled) setSessionDetailLoading(false);
       }
+      return null;
+    }
 
-      if (!cancelled && sessionDetailPollMs !== null) {
+    async function pollEvents() {
+      await loadEvents();
+      if (!cancelled && sessionDetailPollMsForEffect !== null) {
         timeout = setTimeout(() => {
           void pollEvents();
-        }, sessionDetailPollMs);
+        }, sessionDetailPollMsForEffect);
       }
     }
 
-    void pollEvents();
+    function flushStreamEvents() {
+      streamFlushTimeout = undefined;
+      if (cancelled || pendingStreamEvents.length === 0) return;
+      const events = pendingStreamEvents.splice(0, pendingStreamEvents.length);
+      setSessionDetailEvents((currentEvents) => upsertTimelineEvents(currentEvents, events));
+    }
+
+    if (sessionDetailSync === "stream") {
+      void (async () => {
+        const loadedEvents = await loadEvents();
+        if (cancelled) return;
+        const lastEventId = loadedEvents?.at(-1)?.id ?? null;
+        eventSource = openSessionEventStream(sessionId, lastEventId);
+        if (!eventSource) {
+          setSessionDetailStreamFailed(true);
+          return;
+        }
+        eventSource.onmessage = (message) => {
+          if (cancelled) return;
+          const event = JSON.parse(message.data) as TimelineEvent;
+          pendingStreamEvents.push(event);
+          streamFlushTimeout ??= setTimeout(flushStreamEvents, 0);
+          setSessionDetailError(null);
+          setSessionDetailLoadedSessionId(sessionId);
+          initialFetchSettled = true;
+          hasLoadedSelectedSession = true;
+          setSessionDetailLoading(false);
+        };
+        eventSource.onerror = () => {
+          if (cancelled) return;
+          if (eventSource?.readyState === EventSource.CLOSED) {
+            eventSource.close();
+            setSessionDetailStreamFailed(true);
+          }
+        };
+      })();
+    } else if (sessionDetailSync === "poll") {
+      void pollEvents();
+    }
 
     return () => {
       cancelled = true;
       if (timeout) clearTimeout(timeout);
+      if (streamFlushTimeout) clearTimeout(streamFlushTimeout);
+      eventSource?.close();
     };
-  }, [selectedSessionIdForDetail, sessionDetailPollMs, sessionDetailReloadKey]);
+  }, [selectedSessionIdForDetail, sessionDetailPollMsForEffect, sessionDetailReloadKey, sessionDetailSync]);
 
   useEffect(() => {
     setSessionDetailEvents([]);
     setSessionDetailError(null);
     setSessionDetailLoadedSessionId(null);
+    setSessionDetailStreamFailed(false);
     setSessionDetailLoading(Boolean(selectedSessionIdForDetail));
   }, [selectedSessionIdForDetail]);
 
@@ -259,7 +320,10 @@ export function App() {
                 memories={data.memories}
                 onBack={() => navigate("sessions")}
                 onRunPrompt={handleContinueSession}
-                onRetryEvents={() => setSessionDetailReloadKey((key) => key + 1)}
+                onRetryEvents={() => {
+                  setSessionDetailStreamFailed(false);
+                  setSessionDetailReloadKey((key) => key + 1);
+                }}
                 onOpenContextChunk={(chunkId) => navigate("context", null, chunkId)}
                 runError={sessionDetailRunError}
                 runRunning={sessionDetailRunActive}
@@ -292,6 +356,24 @@ export function App() {
       ) : null}
     </AppShell>
   );
+}
+
+function upsertTimelineEvents(events: TimelineEvent[], nextEvents: TimelineEvent[]): TimelineEvent[] {
+  if (nextEvents.length === 0) return events;
+  const eventIndexes = new Map(events.map((event, index) => [event.id, index]));
+  const mergedEvents = [...events];
+
+  for (const nextEvent of nextEvents) {
+    const existingIndex = eventIndexes.get(nextEvent.id);
+    if (existingIndex !== undefined) {
+      mergedEvents[existingIndex] = nextEvent;
+    } else {
+      eventIndexes.set(nextEvent.id, mergedEvents.length);
+      mergedEvents.push(nextEvent);
+    }
+  }
+
+  return mergedEvents;
 }
 
 function ErrorBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {
