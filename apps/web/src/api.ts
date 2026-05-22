@@ -18,6 +18,7 @@ export type ApiConfig = {
   workingDirectory: string;
   workingDirectoryBasename: string;
   availableAdapters: AgentAdapter[];
+  defaultAdapter: Exclude<AgentAdapter, "default">;
   database: {
     basename: string | null;
     isSmoke: boolean;
@@ -30,6 +31,7 @@ export async function fetchConfig(): Promise<ApiConfig> {
 
 export type RunResult = {
   finalResponse: string;
+  items: unknown[];
   candidateRules: PlaybookRule[];
 };
 
@@ -141,6 +143,43 @@ export async function runSession(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ prompt, adapter })
   });
+  return readJson(response);
+}
+
+export type SessionReplayResult = {
+  sourceSessionId: string;
+  replaySession: SessionRecord;
+  prompt: string;
+  adapter: AgentAdapter;
+  result: RunResult;
+};
+
+export type SessionCompareResult = {
+  sourceSessionId: string;
+  prompt: string;
+  adapter: AgentAdapter;
+  withMemory: {
+    session: SessionRecord;
+    result: RunResult;
+  };
+  withoutMemory: {
+    session: SessionRecord;
+    result: RunResult;
+  };
+  summary: {
+    responsesDiffer: boolean;
+    withMemoryItems: number;
+    withoutMemoryItems: number;
+  };
+};
+
+export async function replaySession(sessionId: string): Promise<SessionReplayResult> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/replay`, { method: "POST" });
+  return readJson(response);
+}
+
+export async function compareSession(sessionId: string): Promise<SessionCompareResult> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/compare`, { method: "POST" });
   return readJson(response);
 }
 

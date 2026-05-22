@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { MemoryRetrievalResult } from "@signal-recycler/shared";
-import { buildMemoryPreviewRows, runAdapterOptions } from "./sessionRunPresenters";
+import {
+  buildMemoryPreviewRows,
+  compareAdapterSupported,
+  runAdapterOptions,
+  sessionExecutionArtifactFromEvents
+} from "./sessionRunPresenters";
 
 describe("runAdapterOptions", () => {
   it("filters adapters to the API-advertised runtime set", () => {
@@ -17,6 +22,55 @@ describe("runAdapterOptions", () => {
         label: "Codex SDK proxy"
       }
     ]);
+  });
+});
+
+describe("compareAdapterSupported", () => {
+  it("resolves the default adapter before enabling compare", () => {
+    expect(compareAdapterSupported("default", "mock")).toBe(true);
+    expect(compareAdapterSupported("default", "codex_sdk")).toBe(false);
+  });
+
+  it("allows explicit owned-session adapters only", () => {
+    expect(compareAdapterSupported("mock", "codex_sdk")).toBe(true);
+    expect(compareAdapterSupported("codex_cli", "codex_sdk")).toBe(true);
+    expect(compareAdapterSupported("codex_sdk", "mock")).toBe(false);
+  });
+});
+
+describe("sessionExecutionArtifactFromEvents", () => {
+  it("infers legacy adapters only from execution envelope events", () => {
+    expect(
+      sessionExecutionArtifactFromEvents([
+        {
+          id: "event_prompt",
+          sessionId: "session_1",
+          category: "codex_event",
+          title: "User prompt",
+          body: "Run validation.",
+          metadata: {},
+          createdAt: "2026-05-22T00:00:00.000Z"
+        },
+        {
+          id: "event_injection",
+          sessionId: "session_1",
+          category: "memory_injection",
+          title: "Injected memory",
+          body: "Injected 1 memory.",
+          metadata: { adapter: "mock" },
+          createdAt: "2026-05-22T00:00:01.000Z"
+        },
+        {
+          id: "event_bookkeeping",
+          sessionId: "session_1",
+          category: "codex_event",
+          title: "Replay created",
+          body: "Bookkeeping should not redefine the execution adapter.",
+          metadata: { adapter: "codex_cli" },
+          createdAt: "2026-05-22T00:00:02.000Z"
+        }
+      ])
+    ).toEqual({ adapter: "mock" });
   });
 });
 

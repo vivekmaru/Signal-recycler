@@ -18,6 +18,8 @@ export type ProcessTurnInput = {
   sessionId: string;
   prompt: string;
   adapter?: AgentAdapterId;
+  memoryMode?: "with_memory" | "without_memory";
+  learningMode?: "enabled" | "disabled";
   agentAdapterRegistry?: AgentAdapterRegistry;
   contextIndexStore?: ContextIndexStore;
   getContextIndexStore?: () => ContextIndexStore | null;
@@ -39,6 +41,10 @@ export async function processTurn(input: ProcessTurnInput): Promise<{
     body: turn.finalResponse,
     metadata: { items: turn.items.length }
   });
+
+  if (input.learningMode === "disabled") {
+    return { finalResponse: turn.finalResponse, items: turn.items, candidateRules: [] };
+  }
 
   const classification = await classifyTurn({
     prompt: input.prompt,
@@ -137,10 +143,11 @@ async function runAgentAdapter(
   input: ProcessTurnInput,
   adapter: AgentAdapter
 ): Promise<AgentRunResult> {
-  const contextIndexStore = shouldBuildContextEnvelope(adapter)
+  const usesMemoryEnvelope = input.memoryMode !== "without_memory" && shouldBuildContextEnvelope(adapter);
+  const contextIndexStore = usesMemoryEnvelope
     ? input.contextIndexStore ?? input.getContextIndexStore?.() ?? null
     : null;
-  const prompt = shouldBuildContextEnvelope(adapter)
+  const prompt = usesMemoryEnvelope
     ? buildContextEnvelope({
         store: input.store,
         projectId: input.projectId,

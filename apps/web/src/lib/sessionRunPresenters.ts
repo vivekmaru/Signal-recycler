@@ -1,4 +1,10 @@
-import type { AgentAdapter, MemoryRetrievalDecision, MemoryRetrievalResult, SkippedMemory } from "@signal-recycler/shared";
+import type {
+  AgentAdapter,
+  MemoryRetrievalDecision,
+  MemoryRetrievalResult,
+  SkippedMemory,
+  TimelineEvent
+} from "@signal-recycler/shared";
 import type { BadgeTone } from "../components/Badge";
 
 export type RunAdapterOption = {
@@ -32,6 +38,10 @@ export type MemoryPreviewRows = {
   skippedRows: SkippedMemoryPreviewRow[];
 };
 
+export type SessionExecutionArtifact = {
+  adapter: AgentAdapter;
+};
+
 const adapterOptions = [
   { value: "default", label: "Auto adapter" },
   { value: "mock", label: "Mock" },
@@ -42,6 +52,25 @@ const adapterOptions = [
 export function runAdapterOptions(availableAdapters: AgentAdapter[]): RunAdapterOption[] {
   const available = new Set(availableAdapters);
   return adapterOptions.filter((option) => available.has(option.value));
+}
+
+export function compareAdapterSupported(
+  adapter: AgentAdapter | null,
+  defaultAdapter: Exclude<AgentAdapter, "default">
+): boolean {
+  const resolvedAdapter = adapter === "default" ? defaultAdapter : adapter;
+  return resolvedAdapter === "mock" || resolvedAdapter === "codex_cli";
+}
+
+export function sessionExecutionArtifactFromEvents(events: TimelineEvent[]): SessionExecutionArtifact | null {
+  const promptEvent = [...events]
+    .reverse()
+    .find((event) => event.category === "codex_event" && event.title === "User prompt" && event.body.trim());
+  if (!promptEvent) return null;
+
+  return {
+    adapter: adapterFromMetadata(promptEvent.metadata["adapter"]) ?? inferAdapterFromExecutionEvents(events) ?? "default"
+  };
 }
 
 export function buildMemoryPreviewRows(result: MemoryRetrievalResult): MemoryPreviewRows {
@@ -55,6 +84,19 @@ export function buildMemoryPreviewRows(result: MemoryRetrievalResult): MemoryPre
     selectedRows: result.selected.map(selectedMemoryPreviewRow),
     skippedRows: result.skipped.map(skippedMemoryPreviewRow)
   };
+}
+
+function inferAdapterFromExecutionEvents(events: TimelineEvent[]): AgentAdapter | null {
+  for (const event of [...events].reverse()) {
+    if (event.category !== "memory_injection" && event.category !== "context_injection") continue;
+    const adapter = adapterFromMetadata(event.metadata["adapter"]);
+    if (adapter) return adapter;
+  }
+  return null;
+}
+
+function adapterFromMetadata(value: unknown): AgentAdapter | null {
+  return value === "default" || value === "mock" || value === "codex_sdk" || value === "codex_cli" ? value : null;
 }
 
 function selectedMemoryPreviewRow(decision: MemoryRetrievalDecision): SelectedMemoryPreviewRow {

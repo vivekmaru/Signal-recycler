@@ -70,6 +70,27 @@ describe("api", () => {
     });
   });
 
+  it("advertises the resolved default adapter in config", async () => {
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store: createStore(":memory:"),
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "mock"
+      })
+    });
+
+    const response = await app.inject({ method: "GET", url: "/api/config" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      availableAdapters: ["default", "mock"],
+      defaultAdapter: "mock"
+    });
+  });
+
   it("returns the latest local eval report summary", async () => {
     const evalReportDir = mkdtempSync(join(tmpdir(), "signal-recycler-eval-report-"));
     writeFileSync(
@@ -660,6 +681,40 @@ describe("api", () => {
     expect(candidate.confidence).toBe("high");
     expect(events.json().map((event: { category: string }) => event.category)).toEqual(
       expect.arrayContaining(["codex_event", "classifier_result", "rule_candidate"])
+    );
+  });
+
+  it("records the resolved adapter identity for default session run artifacts", async () => {
+    const store = createStore(":memory:");
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "mock"
+      })
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: {} });
+    const id = session.json().id;
+
+    const run = await app.inject({
+      method: "POST",
+      url: `/api/sessions/${id}/run`,
+      payload: { prompt: "Resolve the default adapter." }
+    });
+
+    expect(run.statusCode).toBe(200);
+    expect(store.listEvents(id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          title: "User prompt",
+          metadata: expect.objectContaining({ adapter: "mock" })
+        })
+      ])
     );
   });
 
@@ -1634,6 +1689,380 @@ describe("api", () => {
         })
       ])
     );
+  });
+
+  it("replays a prior session from its recorded prompt artifact", async () => {
+    const store = createStore(":memory:");
+    const prompts: string[] = [];
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {
+          mock: {
+            id: "mock",
+            run: async (input) => {
+              prompts.push(input.prompt);
+              return { finalResponse: `mocked ${prompts.length}`, items: [{ type: "mock" }] };
+            }
+          }
+        }
+      })
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: { title: "Original" } });
+    const id = session.json().id;
+    await app.inject({
+      method: "POST",
+      url: `/api/sessions/${id}/run`,
+      payload: { prompt: "Run package manager validation.", adapter: "mock" }
+    });
+
+    const replay = await app.inject({ method: "POST", url: `/api/sessions/${id}/replay` });
+
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toMatchObject({
+      sourceSessionId: id,
+      prompt: "Run package manager validation.",
+      adapter: "mock",
+      replaySession: {
+        title: "Replay: Original",
+        projectId: TEST_APP_OPTIONS.projectId
+      },
+      result: {
+        finalResponse: "mocked 2"
+      }
+    });
+    const replaySessionId = replay.json().replaySession.id;
+    expect(replaySessionId).not.toBe(id);
+    expect(prompts).toEqual(["Run package manager validation.", "Run package manager validation."]);
+    expect(store.listEvents(replaySessionId)[0]).toMatchObject({
+      title: "User prompt",
+      body: "Run package manager validation.",
+      metadata: {
+        phase: "input",
+        replayOfSessionId: id,
+        adapter: "mock"
+      }
+    });
+  });
+
+  it("rejects replay when the source session has no prompt artifact", async () => {
+    const store = createStore(":memory:");
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      }
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: {} });
+    const id = session.json().id;
+
+    const replay = await app.inject({ method: "POST", url: `/api/sessions/${id}/replay` });
+
+    expect(replay.statusCode).toBe(409);
+    expect(replay.json()).toMatchObject({
+      error: "Replay unavailable",
+      message: "Session does not have a recorded user prompt artifact."
+    });
+  });
+
+  it("compares a prior prompt with and without memory for owned-session adapters", async () => {
+    const store = createStore(":memory:");
+    const rule = store.approveRule(
+      store.createRuleCandidate({
+        projectId: TEST_APP_OPTIONS.projectId,
+        category: "package-manager",
+        rule: "Use pnpm for package scripts.",
+        reason: "The workspace uses pnpm."
+      }).id
+    );
+    const prompts: string[] = [];
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {
+          mock: {
+            id: "mock",
+            run: async (input) => {
+              prompts.push(input.prompt);
+              return {
+                finalResponse: input.prompt.includes("Use pnpm for package scripts.")
+                  ? "with memory"
+                  : "without memory",
+                items: [{ type: "mock" }]
+              };
+            }
+          }
+        }
+      })
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: { title: "Original" } });
+    const id = session.json().id;
+    await app.inject({
+      method: "POST",
+      url: `/api/sessions/${id}/run`,
+      payload: { prompt: "Please run package manager validation with pnpm.", adapter: "mock" }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(200);
+    expect(compare.json()).toMatchObject({
+      sourceSessionId: id,
+      prompt: "Please run package manager validation with pnpm.",
+      adapter: "mock",
+      withMemory: {
+        result: { finalResponse: "with memory" }
+      },
+      withoutMemory: {
+        result: { finalResponse: "without memory" }
+      },
+      summary: {
+        responsesDiffer: true
+      }
+    });
+    expect(prompts).toHaveLength(3);
+    expect(prompts[1]).toContain("Use pnpm for package scripts.");
+    expect(prompts[2]).not.toContain("Use pnpm for package scripts.");
+    const withMemoryEvents = store.listEvents(compare.json().withMemory.session.id);
+    const withoutMemoryEvents = store.listEvents(compare.json().withoutMemory.session.id);
+    expect(withMemoryEvents.find((event) => event.category === "memory_injection")?.metadata).toMatchObject({
+      adapter: "mock",
+      memoryIds: [rule.id]
+    });
+    expect(withoutMemoryEvents.some((event) => event.category === "memory_retrieval")).toBe(false);
+  });
+
+  it("does not let compare legs create or approve project memory", async () => {
+    const store = createStore(":memory:");
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {
+          mock: {
+            id: "mock",
+            run: async () => ({
+              finalResponse:
+                "I tried npm install and it failed. The user corrected me to use pnpm test instead.",
+              items: [{ type: "message", text: "npm failed" }]
+            })
+          }
+        }
+      })
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: { title: "Compare only" } });
+    const id = session.json().id;
+    store.createEvent({
+      sessionId: id,
+      category: "codex_event",
+      title: "User prompt",
+      body: "Replay the package manager validation.",
+      metadata: { phase: "input", adapter: "mock" }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(200);
+    expect(compare.json().withMemory.result.candidateRules).toEqual([]);
+    expect(compare.json().withoutMemory.result.candidateRules).toEqual([]);
+    expect(store.listRules(TEST_APP_OPTIONS.projectId)).toEqual([]);
+    const childEventCategories = [
+      ...store.listEvents(compare.json().withMemory.session.id),
+      ...store.listEvents(compare.json().withoutMemory.session.id)
+    ].map((event) => event.category);
+    expect(childEventCategories).not.toContain("rule_candidate");
+    expect(childEventCategories).not.toContain("rule_auto_approved");
+  });
+
+  it("infers legacy compare adapters only from execution events", async () => {
+    const store = createStore(":memory:");
+    const prompts: string[] = [];
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {
+          mock: {
+            id: "mock",
+            run: async (input) => {
+              prompts.push(input.prompt);
+              return { finalResponse: "mock response", items: [{ type: "mock" }] };
+            }
+          }
+        }
+      })
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: { title: "Legacy" } });
+    const id = session.json().id;
+    store.createEvent({
+      sessionId: id,
+      category: "codex_event",
+      title: "User prompt",
+      body: "Run package manager validation.",
+      metadata: { phase: "input" }
+    });
+    store.createEvent({
+      sessionId: id,
+      category: "memory_injection",
+      title: "Injected 1 memory",
+      body: "Injected legacy memory.",
+      metadata: { adapter: "mock" }
+    });
+    store.createEvent({
+      sessionId: id,
+      category: "codex_event",
+      title: "Replay created",
+      body: "Later bookkeeping event should not define original execution adapter.",
+      metadata: { adapter: "codex_cli" }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(200);
+    expect(compare.json()).toMatchObject({ adapter: "mock" });
+    expect(prompts).toEqual(["Run package manager validation.", "Run package manager validation."]);
+  });
+
+  it("returns a structured compare failure when the inferred adapter is no longer configured", async () => {
+    const store = createStore(":memory:");
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {}
+      })
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: {} });
+    const id = session.json().id;
+    store.createEvent({
+      sessionId: id,
+      category: "codex_event",
+      title: "User prompt",
+      body: "Run through the historical CLI adapter.",
+      metadata: { phase: "input", adapter: "codex_cli" }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(502);
+    expect(compare.json()).toMatchObject({
+      error: "Compare failed",
+      message: "Codex CLI adapter is not configured"
+    });
+  });
+
+  it("records a terminal failure event when a compare leg fails", async () => {
+    const store = createStore(":memory:");
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {
+          mock: {
+            id: "mock",
+            run: async () => {
+              throw new Error("compare adapter failed");
+            }
+          }
+        }
+      })
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: { title: "Failing compare" } });
+    const id = session.json().id;
+    await app.inject({
+      method: "POST",
+      url: `/api/sessions/${id}/run`,
+      payload: { prompt: "Run package manager validation.", adapter: "mock" }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(502);
+    expect(compare.json()).toMatchObject({ error: "Compare failed", message: "compare adapter failed" });
+    const childSessions = store.listSessions(TEST_APP_OPTIONS.projectId).filter((item) => item.id !== id);
+    expect(childSessions).toHaveLength(1);
+    const [childSession] = childSessions;
+    if (!childSession) throw new Error("Expected a failed compare child session");
+    expect(childSession).toMatchObject({ title: "Compare with memory: Failing compare" });
+    expect(store.listEvents(childSession.id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          title: "Compare failed",
+          body: "compare adapter failed",
+          metadata: expect.objectContaining({
+            phase: "codex_error",
+            compareOfSessionId: id,
+            compareMode: "with_memory",
+            adapter: "mock"
+          })
+        })
+      ])
+    );
+  });
+
+  it("rejects compare for sessions without an owned-session memory envelope adapter", async () => {
+    const store = createStore(":memory:");
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => ({ finalResponse: "default", items: [] })
+      }
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: {} });
+    const id = session.json().id;
+    await app.inject({
+      method: "POST",
+      url: `/api/sessions/${id}/run`,
+      payload: { prompt: "Run through default compatibility path." }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(409);
+    expect(compare.json()).toMatchObject({
+      error: "Compare unavailable",
+      message: "Compare requires an owned-session adapter with memory envelope support."
+    });
   });
 
   it("keeps default mock-mode session runs on the Codex SDK adapter compatibility path", async () => {

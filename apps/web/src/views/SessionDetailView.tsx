@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GitCompare, OctagonX, RotateCcw, Search } from "lucide-react";
 import type { AgentAdapter, MemoryRecord, SessionRecord, TimelineEvent } from "@signal-recycler/shared";
-import type { MemoryAuditResult, MemoryRetrievalPreview } from "../api";
+import type { MemoryAuditResult, MemoryRetrievalPreview, SessionCompareResult, SessionReplayResult } from "../api";
 import { fetchMemoryAudit, previewMemoryRetrieval } from "../api";
 import { Badge, type BadgeTone } from "../components/Badge";
 import { Button } from "../components/Button";
@@ -12,7 +12,13 @@ import { Timeline } from "../components/Timeline";
 import { groupCandidateEvents, type CandidateEventGroup } from "../lib/eventPresenters";
 import { formatDateTime, formatTokenDelta } from "../lib/format";
 import { summarizeSdkSession } from "../lib/sdkEventPresenters";
-import { buildMemoryPreviewRows, runAdapterOptions } from "../lib/sessionRunPresenters";
+import {
+  buildMemoryPreviewRows,
+  compareAdapterSupported,
+  runAdapterOptions,
+  sessionExecutionArtifactFromEvents,
+  type SessionExecutionArtifact
+} from "../lib/sessionRunPresenters";
 import { summarizeSession } from "../lib/sessionPresenters";
 import type { InspectorSelection } from "../types";
 
@@ -33,11 +39,14 @@ export function SessionDetailView({
   eventsError,
   memories,
   availableAdapters,
+  defaultAdapter,
   runRunning,
   runError,
   onBack,
+  onCompareSession,
   onOpenContextChunk,
   onRunPrompt,
+  onReplaySession,
   onRetryEvents
 }: {
   session: SessionRecord | null;
@@ -46,11 +55,14 @@ export function SessionDetailView({
   eventsError: string | null;
   memories: MemoryRecord[];
   availableAdapters: AgentAdapter[];
+  defaultAdapter: Exclude<AgentAdapter, "default">;
   runRunning: boolean;
   runError: string | null;
   onBack: () => void;
+  onCompareSession: () => Promise<SessionCompareResult>;
   onOpenContextChunk: (chunkId: string) => void;
   onRunPrompt: (prompt: string, adapter: AgentAdapter) => Promise<void>;
+  onReplaySession: () => Promise<SessionReplayResult>;
   onRetryEvents: () => void;
 }) {
   const [selectedEventId, setSelectedEventId] = useState<string | null>(events[0]?.id ?? null);
@@ -60,6 +72,10 @@ export function SessionDetailView({
   const [memoryAudit, setMemoryAudit] = useState<MemoryAuditResult | null>(null);
   const [memoryAuditLoading, setMemoryAuditLoading] = useState(false);
   const [memoryAuditError, setMemoryAuditError] = useState<string | null>(null);
+  const [compareResult, setCompareResult] = useState<SessionCompareResult | null>(null);
+  const [sessionActionError, setSessionActionError] = useState<string | null>(null);
+  const [compareRunning, setCompareRunning] = useState(false);
+  const [replayRunning, setReplayRunning] = useState(false);
 
   useEffect(() => {
     if (events.length === 0) {
@@ -84,6 +100,10 @@ export function SessionDetailView({
   const contextEvents = events.filter((event) => contextCategories.has(event.category));
   const candidateGroups = groupCandidateEvents(events);
   const candidateEventCount = candidateGroups.reduce((count, group) => count + group.events.length, 0);
+  const executionArtifact = useMemo(() => sessionExecutionArtifactFromEvents(events), [events]);
+  const canReplay = Boolean(executionArtifact);
+  const canCompare = compareAdapterSupported(executionArtifact?.adapter ?? null, defaultAdapter);
+  const actionRunning = compareRunning || replayRunning;
   const selection: InspectorSelection =
     inspectorMode === "memory" && selectedMemory
       ? { type: "memory", memory: selectedMemory }
@@ -122,9 +142,45 @@ export function SessionDetailView({
     };
   }, [selectedMemoryIdForAudit]);
 
+  useEffect(() => {
+    setCompareResult(null);
+    setSessionActionError(null);
+    setCompareRunning(false);
+    setReplayRunning(false);
+  }, [session?.id]);
+
   function selectMemory(memoryId: string) {
     setSelectedMemoryId(memoryId);
     setInspectorMode("memory");
+  }
+
+  async function runCompare() {
+    if (!canCompare || compareRunning || replayRunning) return;
+
+    setCompareRunning(true);
+    setSessionActionError(null);
+    try {
+      const result = await onCompareSession();
+      setCompareResult(result);
+      setTab("diff");
+    } catch (error: unknown) {
+      setSessionActionError(errorMessage(error));
+    } finally {
+      setCompareRunning(false);
+    }
+  }
+
+  async function runReplay() {
+    if (!canReplay || compareRunning || replayRunning) return;
+
+    setReplayRunning(true);
+    setSessionActionError(null);
+    try {
+      await onReplaySession();
+    } catch (error: unknown) {
+      setSessionActionError(errorMessage(error));
+      setReplayRunning(false);
+    }
   }
 
   if (!session || !summary) {
@@ -188,19 +244,34 @@ export function SessionDetailView({
               </span>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button disabled title="Compare is a preview until file-change artifacts are captured.">
-              <GitCompare size={16} />
-              Compare
-            </Button>
-            <Button disabled title="Replay is disabled until backed replay execution exists.">
-              <RotateCcw size={16} />
-              Replay
-            </Button>
-            <Button disabled title="Abort is disabled; no running-session abort API exists yet." variant="danger">
-              <OctagonX size={16} />
-              Abort
-            </Button>
+          <div className="flex max-w-xl flex-col items-start gap-2 sm:items-end">
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={!canCompare || actionRunning}
+                onClick={() => void runCompare()}
+                title={compareButtonTitle(executionArtifact, canCompare)}
+              >
+                <GitCompare size={16} />
+                {compareRunning ? "Comparing..." : "Compare"}
+              </Button>
+              <Button
+                disabled={!canReplay || actionRunning}
+                onClick={() => void runReplay()}
+                title={canReplay ? "Replay this session from its recorded prompt." : "Replay requires a recorded user prompt."}
+              >
+                <RotateCcw size={16} />
+                {replayRunning ? "Replaying..." : "Replay"}
+              </Button>
+              <Button disabled title="Abort is disabled; no running-session abort API exists yet." variant="danger">
+                <OctagonX size={16} />
+                Abort
+              </Button>
+            </div>
+            {sessionActionError ? (
+              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                {sessionActionError}
+              </div>
+            ) : null}
           </div>
         </div>
         <div className="grid gap-3 border-t border-stone-200 bg-stone-50 p-3 md:grid-cols-3 xl:grid-cols-6">
@@ -282,10 +353,14 @@ export function SessionDetailView({
             />
           ) : null}
           {tab === "diff" ? (
-            <PreviewEmpty
-              body="File diff rendering will connect only after owned sessions capture durable file-change artifacts."
-              title="Diff preview"
-            />
+            compareResult ? (
+              <CompareResultPanel result={compareResult} />
+            ) : (
+              <PreviewEmpty
+                body="Run Compare from a mock or Codex CLI session with a recorded prompt to execute with-memory and without-memory runs."
+                title="Compare results"
+              />
+            )
           ) : null}
           {tab === "candidates" ? (
             <CandidateList
@@ -821,6 +896,79 @@ function CandidateList({
   );
 }
 
+function CompareResultPanel({ result }: { result: SessionCompareResult }) {
+  return (
+    <div className="space-y-4">
+      <div className="rounded-md border border-stone-200 bg-white p-4 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-semibold text-stone-950">Compare execution</h2>
+            <p className="mt-1 max-w-3xl break-words text-stone-500">{result.prompt}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Badge tone={result.summary.responsesDiffer ? "amber" : "green"}>
+              {result.summary.responsesDiffer ? "responses differ" : "same response"}
+            </Badge>
+            <Badge>{result.adapter}</Badge>
+          </div>
+        </div>
+      </div>
+      <div className="grid gap-4 xl:grid-cols-2">
+        <CompareRunCard
+          candidateCount={result.withMemory.result.candidateRules.length}
+          finalResponse={result.withMemory.result.finalResponse}
+          itemCount={result.summary.withMemoryItems}
+          label="With memory"
+          sessionId={result.withMemory.session.id}
+          tone="green"
+        />
+        <CompareRunCard
+          candidateCount={result.withoutMemory.result.candidateRules.length}
+          finalResponse={result.withoutMemory.result.finalResponse}
+          itemCount={result.summary.withoutMemoryItems}
+          label="Without memory"
+          sessionId={result.withoutMemory.session.id}
+          tone="amber"
+        />
+      </div>
+    </div>
+  );
+}
+
+function CompareRunCard({
+  label,
+  sessionId,
+  finalResponse,
+  itemCount,
+  candidateCount,
+  tone
+}: {
+  label: string;
+  sessionId: string;
+  finalResponse: string;
+  itemCount: number;
+  candidateCount: number;
+  tone: BadgeTone;
+}) {
+  return (
+    <article className="rounded-md border border-stone-200 bg-white p-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Badge tone={tone}>{label}</Badge>
+          <span className="truncate font-mono text-xs text-stone-500">{sessionId}</span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Badge>{itemCount} items</Badge>
+          <Badge>{candidateCount} candidates</Badge>
+        </div>
+      </div>
+      <p className="mt-3 whitespace-pre-wrap break-words leading-6 text-stone-700">
+        {finalResponse || "No final response recorded."}
+      </p>
+    </article>
+  );
+}
+
 function PreviewEmpty({ title, body }: { title: string; body: string }) {
   return (
     <div className="rounded-md border border-dashed border-stone-300 bg-white p-8">
@@ -828,6 +976,12 @@ function PreviewEmpty({ title, body }: { title: string; body: string }) {
       <p className="mt-2 max-w-2xl text-sm leading-6 text-stone-500">{body}</p>
     </div>
   );
+}
+
+function compareButtonTitle(artifact: SessionExecutionArtifact | null, canCompare: boolean): string {
+  if (canCompare) return "Run this prompt with and without Signal Recycler memory.";
+  if (!artifact) return "Compare requires a recorded user prompt.";
+  return "Compare requires a mock or Codex CLI owned-session adapter.";
 }
 
 function MetadataBlock({ label, value }: { label: string; value: string }) {
