@@ -6,6 +6,7 @@ import {
   runRequestSchema,
   sessionExecutionRequestSchema,
   type AgentAdapter,
+  type SessionRecord,
   type TimelineEvent
 } from "@signal-recycler/shared";
 import { type createAgentAdapterRegistry } from "../services/agentAdapters.js";
@@ -142,7 +143,7 @@ export async function registerSessionRoutes(
         category: "codex_event",
         title: "Replay created",
         body: `Replay session ${replaySession.id} created from the recorded prompt.`,
-        metadata: { replaySessionId: replaySession.id, adapter }
+        metadata: { replaySessionId: replaySession.id }
       });
       return { sourceSessionId: id, replaySession, prompt: artifact.prompt, adapter, result };
     } catch (error) {
@@ -176,7 +177,14 @@ export async function registerSessionRoutes(
 
     const parsed = sessionExecutionRequestSchema.parse(request.body ?? {});
     const adapter = parsed.adapter ?? artifact.adapter;
-    const resolvedAdapter = resolveRuntimeAdapter(adapter, options);
+    let resolvedAdapter: Exclude<AgentAdapter, "default">;
+    try {
+      resolvedAdapter = resolveRuntimeAdapter(adapter, options);
+    } catch (error) {
+      const message = (error as Error).message;
+      request.log.error({ err: error }, "Compare adapter resolution failed");
+      return reply.code(502).send({ error: "Compare failed", message });
+    }
     if (resolvedAdapter !== "mock" && resolvedAdapter !== "codex_cli") {
       return reply.code(409).send({
         error: "Compare unavailable",
@@ -184,16 +192,14 @@ export async function registerSessionRoutes(
       });
     }
 
-    const withMemorySession = options.store.createSession({
-      projectId,
-      title: prefixedSessionTitle("Compare with memory", session.title)
-    });
-    const withoutMemorySession = options.store.createSession({
-      projectId,
-      title: prefixedSessionTitle("Compare without memory", session.title)
-    });
+    let withMemorySession: SessionRecord | null = null;
+    let withoutMemorySession: SessionRecord | null = null;
 
     try {
+      withMemorySession = options.store.createSession({
+        projectId,
+        title: prefixedSessionTitle("Compare with memory", session.title)
+      });
       const withMemory = await runCompareLeg({
         options,
         request,
@@ -202,6 +208,10 @@ export async function registerSessionRoutes(
         prompt: artifact.prompt,
         adapter,
         mode: "with_memory"
+      });
+      withoutMemorySession = options.store.createSession({
+        projectId,
+        title: prefixedSessionTitle("Compare without memory", session.title)
       });
       const withoutMemory = await runCompareLeg({
         options,
@@ -220,7 +230,7 @@ export async function registerSessionRoutes(
         metadata: {
           withMemorySessionId: withMemorySession.id,
           withoutMemorySessionId: withoutMemorySession.id,
-          adapter
+          adapter: resolvedAdapter
         }
       });
       return {
@@ -320,16 +330,21 @@ function sessionExecutionArtifact(events: TimelineEvent[]): SessionExecutionArti
 
   return {
     prompt: promptEvent.body,
-    adapter: adapterFromMetadata(promptEvent.metadata["adapter"]) ?? inferAdapterFromEvents(events) ?? "default"
+    adapter: adapterFromMetadata(promptEvent.metadata["adapter"]) ?? inferAdapterFromExecutionEvents(events) ?? "default"
   };
 }
 
-function inferAdapterFromEvents(events: TimelineEvent[]): AgentAdapter | null {
+function inferAdapterFromExecutionEvents(events: TimelineEvent[]): AgentAdapter | null {
   for (const event of [...events].reverse()) {
+    if (!isAdapterExecutionEvent(event)) continue;
     const adapter = adapterFromMetadata(event.metadata["adapter"]);
     if (adapter) return adapter;
   }
   return null;
+}
+
+function isAdapterExecutionEvent(event: TimelineEvent): boolean {
+  return event.category === "memory_injection" || event.category === "context_injection";
 }
 
 function adapterFromMetadata(value: unknown): AgentAdapter | null {
@@ -368,14 +383,31 @@ async function runCompareLeg(input: {
       adapter: input.adapter
     }
   });
-  return runSessionArtifact({
-    options: input.options,
-    request: input.request,
-    sessionId: input.sessionId,
-    prompt: input.prompt,
-    adapter: input.adapter,
-    memoryMode: input.mode
-  });
+  try {
+    return await runSessionArtifact({
+      options: input.options,
+      request: input.request,
+      sessionId: input.sessionId,
+      prompt: input.prompt,
+      adapter: input.adapter,
+      memoryMode: input.mode
+    });
+  } catch (error) {
+    const message = (error as Error).message;
+    input.options.store.createEvent({
+      sessionId: input.sessionId,
+      category: "codex_event",
+      title: "Compare failed",
+      body: message,
+      metadata: {
+        phase: "codex_error",
+        compareOfSessionId: input.sourceSessionId,
+        compareMode: input.mode,
+        adapter: input.adapter
+      }
+    });
+    throw error;
+  }
 }
 
 async function runSessionArtifact(input: {
