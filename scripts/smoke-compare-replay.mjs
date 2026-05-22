@@ -111,9 +111,11 @@ try {
 }
 
 async function request(base, path, options = {}) {
-  const headers = { ...(options.headers ?? {}) };
-  if (options.body !== undefined) headers["content-type"] = "application/json";
-  const response = await fetch(`${base}${path}`, { headers, ...options });
+  const headers = {
+    ...(options.body !== undefined ? { "content-type": "application/json" } : {}),
+    ...(options.headers ?? {})
+  };
+  const response = await fetch(`${base}${path}`, { ...options, headers });
   if (!response.ok) {
     throw new Error(`${response.status} ${response.statusText}: ${await response.text()}`);
   }
