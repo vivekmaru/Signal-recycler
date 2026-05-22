@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ContextChunk, ContextIndexStatus, ContextSourceType } from "@signal-recycler/shared";
+import type {
+  ContextChunk,
+  ContextIndexStatus,
+  ContextRetrievalRequest,
+  ContextSourceType
+} from "@signal-recycler/shared";
 import type { ContextRetrievalPreview } from "../api";
 import { fetchContextChunk, fetchContextIndexStatus, reindexContextIndex, retrieveContextIndex } from "../api";
 import { Badge, type BadgeTone } from "../components/Badge";
@@ -149,11 +154,9 @@ export function ContextIndexView({ selectedChunkId: selectedChunkIdFromRoute = n
     setPreviewLoading(true);
 
     try {
-      const result = await retrieveContextIndex({
-        prompt: trimmedPrompt,
-        limit: 5,
-        ...(selectedSourceTypes.length > 0 ? { sourceTypes: selectedSourceTypes } : {})
-      });
+      const result = await retrieveContextIndex(
+        buildContextRetrievalPreviewRequest(trimmedPrompt, selectedSourceTypes)
+      );
       if (
         requestIdRef.current === requestId &&
         promptRef.current.trim() === trimmedPrompt &&
@@ -406,6 +409,17 @@ export function ContextIndexView({ selectedChunkId: selectedChunkIdFromRoute = n
       </section>
     </div>
   );
+}
+
+export function buildContextRetrievalPreviewRequest(
+  prompt: string,
+  selectedSourceTypes: ContextSourceType[]
+): ContextRetrievalRequest {
+  return {
+    prompt,
+    limit: 5,
+    ...(selectedSourceTypes.length > 0 ? { sourceTypes: selectedSourceTypes } : {})
+  };
 }
 
 function MetricCard({ label, value, tone }: { label: string; value: string; tone: BadgeTone }) {
