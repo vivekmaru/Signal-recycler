@@ -1025,6 +1025,36 @@ describe("api", () => {
     });
     expect(retrieval.json().metrics.indexedChunks).toBe(reindex.json().totalChunks);
 
+    const docsOnlyRetrieval = await app.inject({
+      method: "POST",
+      url: "/api/context-index/retrieve",
+      payload: { prompt: "where is auth middleware", limit: 5, sourceTypes: ["docs"] }
+    });
+
+    expect(docsOnlyRetrieval.statusCode).toBe(200);
+    expect(docsOnlyRetrieval.json().selected).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: "README.md",
+          sourceType: "docs"
+        })
+      ])
+    );
+    expect(
+      docsOnlyRetrieval.json().selected.every((chunk: { sourceType: string }) => chunk.sourceType === "docs")
+    ).toBe(true);
+    expect(docsOnlyRetrieval.json().skipped).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reason: "source_type_filter"
+        })
+      ])
+    );
+    expect(docsOnlyRetrieval.json().metrics).toMatchObject({
+      indexedChunks: reindex.json().totalChunks,
+      selectedChunks: docsOnlyRetrieval.json().selected.length
+    });
+
     const chunkDetail = await app.inject({
       method: "GET",
       url: `/api/context-index/chunks/${retrieval.json().selected[0].chunkId}`
