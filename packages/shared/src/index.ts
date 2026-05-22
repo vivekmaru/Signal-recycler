@@ -324,6 +324,10 @@ export const runRequestSchema = z.object({
   adapter: agentAdapterSchema.default("default")
 });
 
+export const sessionExecutionRequestSchema = z.object({
+  adapter: agentAdapterSchema.optional()
+});
+
 export const memoryRetrievalRequestSchema = z.object({
   prompt: z.string().min(1),
   limit: z.number().int().positive().max(20).default(5)

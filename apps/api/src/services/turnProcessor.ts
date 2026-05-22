@@ -18,6 +18,7 @@ export type ProcessTurnInput = {
   sessionId: string;
   prompt: string;
   adapter?: AgentAdapterId;
+  memoryMode?: "with_memory" | "without_memory";
   agentAdapterRegistry?: AgentAdapterRegistry;
   contextIndexStore?: ContextIndexStore;
   getContextIndexStore?: () => ContextIndexStore | null;
@@ -137,10 +138,11 @@ async function runAgentAdapter(
   input: ProcessTurnInput,
   adapter: AgentAdapter
 ): Promise<AgentRunResult> {
-  const contextIndexStore = shouldBuildContextEnvelope(adapter)
+  const usesMemoryEnvelope = input.memoryMode !== "without_memory" && shouldBuildContextEnvelope(adapter);
+  const contextIndexStore = usesMemoryEnvelope
     ? input.contextIndexStore ?? input.getContextIndexStore?.() ?? null
     : null;
-  const prompt = shouldBuildContextEnvelope(adapter)
+  const prompt = usesMemoryEnvelope
     ? buildContextEnvelope({
         store: input.store,
         projectId: input.projectId,

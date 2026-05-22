@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AgentAdapter, SessionRecord, TimelineEvent } from "@signal-recycler/shared";
-import { createSession, listEvents, openSessionEventStream, runSession } from "./api";
+import { compareSession, createSession, listEvents, openSessionEventStream, replaySession, runSession } from "./api";
 import { AppShell } from "./components/AppShell";
 import { Button } from "./components/Button";
 import { useDashboardData } from "./hooks/useDashboardData";
@@ -111,6 +111,26 @@ export function App() {
       setSessionRunRunning(false);
       setSessionRunSessionId(null);
     }
+  }
+
+  async function handleReplaySession() {
+    if (!selectedSessionIdForDetail) throw new Error("No selected session is available to replay.");
+
+    const result = await replaySession(selectedSessionIdForDetail);
+    await data.refresh();
+    setSelectedSessionId(result.replaySession.id);
+    navigate("session", result.replaySession.id);
+    setSessionDetailReloadKey((key) => key + 1);
+    return result;
+  }
+
+  async function handleCompareSession() {
+    if (!selectedSessionIdForDetail) throw new Error("No selected session is available to compare.");
+
+    const result = await compareSession(selectedSessionIdForDetail);
+    await data.refresh();
+    setSessionDetailReloadKey((key) => key + 1);
+    return result;
   }
 
   function handleRouteChange(nextRoute: AppRoute) {
@@ -319,7 +339,9 @@ export function App() {
                 eventsLoading={sessionDetailLoading}
                 memories={data.memories}
                 onBack={() => navigate("sessions")}
+                onCompareSession={handleCompareSession}
                 onRunPrompt={handleContinueSession}
+                onReplaySession={handleReplaySession}
                 onRetryEvents={() => {
                   setSessionDetailStreamFailed(false);
                   setSessionDetailReloadKey((key) => key + 1);
