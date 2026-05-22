@@ -169,16 +169,17 @@ export function App() {
     let hasLoadedSelectedSession = sessionDetailLoadedSessionId === sessionId;
     setSessionDetailError(null);
 
-    async function loadEvents() {
+    async function loadEvents(): Promise<TimelineEvent[] | null> {
       if (!initialFetchSettled) setSessionDetailLoading(true);
       try {
         const events = await listEvents(sessionId);
-        if (cancelled) return;
+        if (cancelled) return null;
         setSessionDetailEvents(events);
         setSessionDetailError(null);
         setSessionDetailLoadedSessionId(sessionId);
         initialFetchSettled = true;
         hasLoadedSelectedSession = true;
+        return events;
       } catch (error: unknown) {
         if (!cancelled) {
           initialFetchSettled = true;
@@ -187,6 +188,7 @@ export function App() {
       } finally {
         if (!cancelled) setSessionDetailLoading(false);
       }
+      return null;
     }
 
     async function pollEvents() {
@@ -207,9 +209,10 @@ export function App() {
 
     if (sessionDetailSync === "stream") {
       void (async () => {
-        await loadEvents();
+        const loadedEvents = await loadEvents();
         if (cancelled) return;
-        eventSource = openSessionEventStream(sessionId);
+        const lastEventId = loadedEvents?.at(-1)?.id ?? null;
+        eventSource = openSessionEventStream(sessionId, lastEventId);
         if (!eventSource) {
           setSessionDetailStreamFailed(true);
           return;

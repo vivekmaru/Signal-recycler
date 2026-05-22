@@ -115,9 +115,11 @@ export async function listEvents(sessionId: string): Promise<TimelineEvent[]> {
   return readJson(await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/events`));
 }
 
-export function openSessionEventStream(sessionId: string): EventSource | null {
+export function openSessionEventStream(sessionId: string, lastEventId?: string | null): EventSource | null {
   if (typeof EventSource === "undefined") return null;
-  return new EventSource(`/api/sessions/${encodeURIComponent(sessionId)}/events`);
+  const path = `/api/sessions/${encodeURIComponent(sessionId)}/events`;
+  const query = lastEventId ? `?lastEventId=${encodeURIComponent(lastEventId)}` : "";
+  return new EventSource(`${path}${query}`);
 }
 
 export async function listFirehose(limit = 100): Promise<TimelineEvent[]> {

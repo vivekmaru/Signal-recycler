@@ -18,9 +18,9 @@ Beads:
 
 Priority label: `P1` (completed in this slice).
 
-Result: `/api/sessions/:id/events` no longer ends SSE responses after the initial snapshot. It subscribes to future events for the session until the client disconnects, emits SSE event ids for reconnect resumption, and bounds dedupe state to the initial subscribe/snapshot overlap window.
+Result: `/api/sessions/:id/events` no longer ends SSE responses after the initial snapshot. It subscribes to future events for the session until the client disconnects, emits SSE event ids for reconnect resumption, uses deterministic same-timestamp ordering for resume, and bounds dedupe state to the initial subscribe/snapshot overlap window. The web stream path keeps polling as fallback and passes the last already-loaded event id when opening SSE so startup does not replay a duplicate full snapshot.
 
-Verification: `pnpm --filter @signal-recycler/api test -- server.test.ts --runInBand` covers initial snapshot, future-event delivery, backpressure closure, and `Last-Event-ID` replay; browser smoke confirmed Session Detail rendered a mock run event without a page reload.
+Verification: `pnpm --filter @signal-recycler/api test -- server.test.ts --runInBand` covers initial snapshot, future-event delivery, backpressure closure, `Last-Event-ID` replay, and query-based stream resume; browser smoke confirmed Session Detail rendered a mock run event without a page reload.
 
 Residual risk: the broadcaster is in-process. Events written by another process directly into SQLite are not pushed through existing SSE connections.
 

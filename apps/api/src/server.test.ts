@@ -350,6 +350,8 @@ describe("api", () => {
   });
 
   it("resumes SSE snapshots after Last-Event-ID", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-04T00:00:00.000Z"));
     const store = createStore(":memory:");
     const app = await createApp({
       ...TEST_APP_OPTIONS,
@@ -380,6 +382,7 @@ describe("api", () => {
       title: "Third event",
       body: "Should also be replayed after Last-Event-ID"
     });
+    vi.useRealTimers();
 
     await app.listen({ port: 0, host: "127.0.0.1" });
     const address = app.server.address();
@@ -402,6 +405,56 @@ describe("api", () => {
         { id: second.id, title: "Second event" },
         { id: third.id, title: "Third event" }
       ]);
+    } finally {
+      controller.abort();
+      await app.close();
+    }
+  });
+
+  it("resumes SSE snapshots after query lastEventId", async () => {
+    const store = createStore(":memory:");
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      }
+    });
+    const session = store.createSession({
+      projectId: TEST_APP_OPTIONS.projectId,
+      title: "Resume SSE from query"
+    });
+    const first = store.createEvent({
+      sessionId: session.id,
+      category: "codex_event",
+      title: "First query event",
+      body: "Already fetched before opening EventSource"
+    });
+    const second = store.createEvent({
+      sessionId: session.id,
+      category: "codex_event",
+      title: "Second query event",
+      body: "Should be replayed after query lastEventId"
+    });
+
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const address = app.server.address();
+    if (!address || typeof address === "string") throw new Error("Expected app server address");
+    const controller = new AbortController();
+
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/api/sessions/${session.id}/events?lastEventId=${first.id}`,
+        {
+          headers: { Accept: "text/event-stream" },
+          signal: controller.signal
+        }
+      );
+
+      expect(response.status).toBe(200);
+      const frames = await readSseFrames(response, 1);
+
+      expect(frames).toEqual([{ id: second.id, title: "Second query event" }]);
     } finally {
       controller.abort();
       await app.close();

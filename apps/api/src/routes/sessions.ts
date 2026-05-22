@@ -102,6 +102,7 @@ export async function registerSessionRoutes(
         Connection: "keep-alive"
       });
       const bootstrapEventIds = new Set<string>();
+      const bufferedBootstrapEvents: Array<ReturnType<typeof options.store.listEvents>[number]> = [];
       let bootstrapping = true;
       let closed = false;
       let unsubscribe: () => void = () => undefined;
@@ -113,33 +114,48 @@ export async function registerSessionRoutes(
           reply.raw.end();
         }
       };
-      const writeEvent = (event: ReturnType<typeof options.store.listEvents>[number]) => {
+      const writeFrame = (event: ReturnType<typeof options.store.listEvents>[number]) => {
         if (closed) return;
-        if (bootstrapping) {
-          if (bootstrapEventIds.has(event.id)) return;
-          bootstrapEventIds.add(event.id);
-        }
-        const canContinue = reply.raw.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`);
+        const canContinue = reply.raw.write(`data: ${JSON.stringify(event)}\nid: ${event.id}\n\n`);
         if (!canContinue) closeStream();
       };
-      unsubscribe = options.store.subscribeToSessionEvents(id, writeEvent);
+      const writeLiveEvent = (event: ReturnType<typeof options.store.listEvents>[number]) => {
+        if (closed) return;
+        if (bootstrapping) {
+          bufferedBootstrapEvents.push(event);
+          return;
+        }
+        writeFrame(event);
+      };
+      unsubscribe = options.store.subscribeToSessionEvents(id, writeLiveEvent);
       request.raw.on("close", closeStream);
-      const lastEventId = lastEventIdHeaderValue(request.headers["last-event-id"]);
+      const { lastEventId: queryLastEventId } = request.query as {
+        lastEventId?: string | string[];
+      };
+      const lastEventId =
+        lastEventIdValue(request.headers["last-event-id"]) ?? lastEventIdValue(queryLastEventId);
       for (const event of eventsAfterLastEventId(options.store.listEvents(id), lastEventId)) {
         if (closed) break;
-        writeEvent(event);
+        bootstrapEventIds.add(event.id);
+        writeFrame(event);
+      }
+      bootstrapping = false;
+      for (const event of bufferedBootstrapEvents) {
+        if (closed) break;
+        if (bootstrapEventIds.has(event.id)) continue;
+        writeFrame(event);
       }
       bootstrapEventIds.clear();
-      bootstrapping = false;
+      bufferedBootstrapEvents.length = 0;
       return reply;
     }
     return options.store.listEvents(id);
   });
 }
 
-function lastEventIdHeaderValue(header: string | string[] | undefined): string | null {
-  if (Array.isArray(header)) return header[0] ?? null;
-  return header ?? null;
+function lastEventIdValue(value: string | string[] | undefined): string | null {
+  if (Array.isArray(value)) return value[0] ?? null;
+  return value ?? null;
 }
 
 function eventsAfterLastEventId<T extends { id: string }>(events: T[], lastEventId: string | null): T[] {

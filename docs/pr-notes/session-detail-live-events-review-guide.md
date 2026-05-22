@@ -49,6 +49,9 @@ The implementation keeps the path local-first, upgrades the detail events endpoi
 - PR #40 follow-up bounds stream dedupe state to the initial subscribe/snapshot overlap window.
 - PR #40 follow-up batches streamed timeline events on the client instead of applying one React state update per replayed event.
 - PR #40 follow-up keeps stream-mode effects independent from polling cadence changes.
+- PR #40 follow-up makes same-timestamp session event ordering deterministic for SSE resume.
+- PR #40 follow-up writes SSE `data:` before `id:` to avoid reconnect skips on mid-frame disconnects.
+- PR #40 follow-up opens the EventSource with the last already-loaded event id so initial stream setup does not transfer the same full snapshot twice.
 
 ## Reviewer Focus Areas
 
@@ -59,7 +62,10 @@ The implementation keeps the path local-first, upgrades the detail events endpoi
 - Confirm an SSE subscriber failure cannot turn a successfully persisted event into an API failure.
 - Confirm slow SSE clients do not accumulate unbounded buffered frames.
 - Confirm SSE reconnects send `Last-Event-ID` and avoid replaying the full session history.
+- Confirm SSE resume is deterministic for events sharing a timestamp.
+- Confirm SSE frames preserve at-least-once delivery if a connection breaks mid-frame.
 - Confirm large initial SSE replays are batched on the client rather than applied as one state update per event.
+- Confirm stream startup does not double-load an already fetched full event history.
 - Confirm active/idle polling cadence changes do not tear down a healthy EventSource.
 - Confirm active new sessions and continued sessions both receive fast polling.
 - Confirm idle sessions back off instead of staying on active-run cadence forever.
@@ -75,7 +81,7 @@ The implementation keeps the path local-first, upgrades the detail events endpoi
 ## Verification Commands And Results
 
 - `pnpm --filter @signal-recycler/api test -- server.test.ts --runInBand`
-  - Result: passed, 22 files / 206 tests. Includes SSE future-event delivery, subscriber failure isolation, backpressure closure, and Last-Event-ID replay coverage.
+  - Result: passed, 22 files / 207 tests. Includes SSE future-event delivery, subscriber failure isolation, backpressure closure, Last-Event-ID replay, and query-based stream resume coverage.
 - `pnpm --filter @signal-recycler/web test -- sessionDetailPolling.test.ts`
   - Result: passed, 9 files / 51 tests. Includes stream preference and polling fallback mode coverage.
 - `pnpm --filter @signal-recycler/api type-check`
@@ -83,7 +89,7 @@ The implementation keeps the path local-first, upgrades the detail events endpoi
 - `pnpm --filter @signal-recycler/web type-check`
   - Result: passed.
 - `pnpm test`
-  - Result: passed, CLI 32 tests, API 206 tests, Web 51 tests.
+  - Result: passed, CLI 32 tests, API 207 tests, Web 51 tests.
 - `pnpm type-check`
   - Result: passed across CLI, shared, API, and Web.
 - `pnpm build`

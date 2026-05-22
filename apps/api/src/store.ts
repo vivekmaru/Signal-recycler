@@ -205,7 +205,7 @@ export function createStore(path: string) {
 
     listEvents(sessionId: string): TimelineEvent[] {
       return db
-        .prepare("SELECT * FROM events WHERE session_id = ? ORDER BY created_at ASC")
+        .prepare("SELECT * FROM events WHERE session_id = ? ORDER BY created_at ASC, rowid ASC")
         .all(sessionId)
         .map(mapEvent);
     },
