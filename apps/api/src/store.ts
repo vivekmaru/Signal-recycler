@@ -123,6 +123,11 @@ export function createStore(path: string) {
     CREATE INDEX IF NOT EXISTS idx_events_session_created
       ON events (session_id, created_at ASC);
 
+    -- ⚡ Bolt: Index to optimize the frequent frontend polling of /api/firehose/events
+    -- which queries events by project and orders them by created_at DESC.
+    CREATE INDEX IF NOT EXISTS idx_events_created_at
+      ON events (created_at DESC);
+
     CREATE INDEX IF NOT EXISTS idx_rules_project_status_created
       ON rules (project_id, status, created_at DESC);
 
