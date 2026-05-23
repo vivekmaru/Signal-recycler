@@ -108,6 +108,7 @@ describe("compressor eval", () => {
   it("keeps the default compressor suite tied to phase 6 thresholds", () => {
     const result = runCompressorEval();
 
+    expect(result.status).toBe("pass");
     expect(result.metrics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "compressor_target_reduction_ratio", value: 0.7 }),
@@ -115,6 +116,55 @@ describe("compressor eval", () => {
         expect.objectContaining({ name: "compressor_target_p95_latency_ms", value: 20 })
       ])
     );
+  });
+
+  it("fails reviewably when the fixture directory is missing", () => {
+    const existingRoot = makeFixtureRoot("signal-recycler-compressor-eval-missing-parent-");
+    const fixtureRoot = join(existingRoot, "missing-fixtures");
+
+    const result = runCompressorEval({ fixtureRoot });
+
+    expect(result.status).toBe("fail");
+    expect(result.cases[0]).toMatchObject({
+      id: "compressor.fixture-root-missing",
+      status: "fail",
+      details: {
+        fixtureRoot
+      }
+    });
+  });
+
+  it("fails reviewably when no JSON fixtures are discovered", () => {
+    const fixtureRoot = makeFixtureRoot("signal-recycler-compressor-eval-empty-");
+    writeFileSync(join(fixtureRoot, "README.md"), "fixture notes only\n", "utf8");
+
+    const result = runCompressorEval({ fixtureRoot });
+
+    expect(result.status).toBe("fail");
+    expect(result.cases[0]).toMatchObject({
+      id: "compressor.fixture-root-empty",
+      status: "fail",
+      details: {
+        fixtureRoot
+      }
+    });
+  });
+
+  it("fails reviewably when a fixture cannot be parsed", () => {
+    const fixtureRoot = makeFixtureRoot("signal-recycler-compressor-eval-invalid-");
+    writeFileSync(join(fixtureRoot, "broken.json"), "{ definitely not json\n", "utf8");
+
+    const result = runCompressorEval({ fixtureRoot });
+
+    expect(result.status).toBe("fail");
+    expect(result.cases[0]).toMatchObject({
+      id: "compressor.fixture-load.broken.json",
+      status: "fail",
+      details: {
+        fixturePath: expect.stringContaining("broken.json"),
+        error: expect.any(String)
+      }
+    });
   });
 });
 

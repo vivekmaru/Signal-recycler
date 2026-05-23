@@ -32,6 +32,11 @@ type RunCompressorEvalInput = {
   cases?: CompressionCase[];
 };
 
+type LoadedCompressionCases = {
+  cases: CompressionCase[];
+  failures: EvalCaseResult[];
+};
+
 const defaultFixtureRoot = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../../../../fixtures/compressor-outputs"
@@ -42,9 +47,12 @@ const PHASE_6_TARGET_GOLD_RETENTION_RATIO = 0.95;
 const PHASE_6_TARGET_P95_LATENCY_MS = 20;
 
 export function runCompressorEval(input: RunCompressorEvalInput = {}): EvalSuiteResult {
-  const cases = input.cases ?? loadCompressionCases(input.fixtureRoot ?? defaultFixtureRoot);
+  const loaded =
+    input.cases === undefined
+      ? loadCompressionCases(input.fixtureRoot ?? defaultFixtureRoot)
+      : { cases: input.cases, failures: [] };
 
-  const results: EvalCaseResult[] = cases.map((testCase) => {
+  const results: EvalCaseResult[] = loaded.cases.map((testCase) => {
     const beforeChars = testCase.output.length;
     const startedAt = performance.now();
     const result = compressHistory([{ type: testCase.inputType, output: testCase.output }]);
@@ -97,6 +105,7 @@ export function runCompressorEval(input: RunCompressorEvalInput = {}): EvalSuite
       }
     };
   });
+  results.unshift(...loaded.failures);
 
   const totalTokensSaved = results.reduce(
     (sum, testCase) =>
@@ -135,16 +144,75 @@ export function runCompressorEval(input: RunCompressorEvalInput = {}): EvalSuite
   });
 }
 
-function loadCompressionCases(fixtureRoot: string): CompressionCase[] {
-  if (!existsSync(fixtureRoot)) return [];
-  return readdirSync(fixtureRoot)
-    .filter((file) => file.endsWith(".json"))
-    .sort()
-    .map((file) => {
-      const fixturePath = join(fixtureRoot, file);
+function loadCompressionCases(fixtureRoot: string): LoadedCompressionCases {
+  if (!existsSync(fixtureRoot)) {
+    return {
+      cases: [],
+      failures: [
+        fixtureLoadFailure(
+          "compressor.fixture-root-missing",
+          "Compressor fixture directory missing",
+          `Fixture directory does not exist: ${fixtureRoot}`,
+          { fixtureRoot }
+        )
+      ]
+    };
+  }
+
+  let files: string[];
+  try {
+    files = readdirSync(fixtureRoot)
+      .filter((file) => file.endsWith(".json"))
+      .sort();
+  } catch (error) {
+    return {
+      cases: [],
+      failures: [
+        fixtureLoadFailure(
+          "compressor.fixture-root-unreadable",
+          "Compressor fixture directory unreadable",
+          `Fixture directory cannot be read: ${fixtureRoot}`,
+          { fixtureRoot, error: errorMessage(error) }
+        )
+      ]
+    };
+  }
+
+  if (files.length === 0) {
+    return {
+      cases: [],
+      failures: [
+        fixtureLoadFailure(
+          "compressor.fixture-root-empty",
+          "No compressor fixture files discovered",
+          `No *.json fixtures found in: ${fixtureRoot}`,
+          { fixtureRoot }
+        )
+      ]
+    };
+  }
+
+  const cases: CompressionCase[] = [];
+  const failures: EvalCaseResult[] = [];
+
+  for (const file of files) {
+    const fixturePath = join(fixtureRoot, file);
+    try {
       const parsed = JSON.parse(readFileSync(fixturePath, "utf8")) as CompressionFixture;
-      return normalizeCase(parsed, fixturePath);
-    });
+      cases.push(normalizeCase(parsed, fixturePath));
+    } catch (error) {
+      failures.push(
+        fixtureLoadFailure(
+          `compressor.fixture-load.${file}`,
+          `Compressor fixture load failed: ${file}`,
+          `Could not load compressor fixture ${fixturePath}: ${errorMessage(error)}`,
+          { fixturePath, error: errorMessage(error) }
+        )
+      );
+    }
+  }
+
+  return { cases, failures };
 }
 
 function normalizeCase(input: CompressionFixture, fixturePath: string): CompressionCase {
@@ -191,6 +259,25 @@ function renderOutputParts(value: unknown): string | null {
     return null;
   }
   return parts.map((part) => part.text!.repeat(part.repeat ?? 1)).join("");
+}
+
+function fixtureLoadFailure(
+  id: string,
+  title: string,
+  summary: string,
+  details: Record<string, unknown>
+): EvalCaseResult {
+  return {
+    id,
+    title,
+    status: "fail",
+    summary,
+    details
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function average(values: number[]): number {
