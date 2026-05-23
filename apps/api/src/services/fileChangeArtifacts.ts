@@ -44,6 +44,7 @@ export async function capturePreRunFileStatuses(
       workingDirectory,
       "status",
       "--porcelain=v1",
+      "-z",
       "--untracked-files=all"
     ]);
     return parsePorcelainStatus(stdout);
@@ -258,14 +259,17 @@ export function parseUnifiedDiffHunks(diff: string): FileChangeHunk[] {
   return hunks;
 }
 
-function parsePorcelainStatus(stdout: string): Map<string, string> {
+export function parsePorcelainStatus(stdout: string): Map<string, string> {
   const statuses = new Map<string, string>();
-  for (const line of stdout.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const status = line.slice(0, 2);
-    const rawPath = line.slice(3);
-    const renamedPath = rawPath.includes(" -> ") ? rawPath.split(" -> ").at(-1) : rawPath;
-    if (renamedPath) statuses.set(renamedPath, status);
+  const entries = stdout.split("\0").filter(Boolean);
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    if (!entry || entry.length < 4) continue;
+    const status = entry.slice(0, 2);
+    const statusCode = status.trim()[0];
+    const filePath = entry.slice(3);
+    if (filePath) statuses.set(filePath, status);
+    if (statusCode === "R" || statusCode === "C") index += 1;
   }
   return statuses;
 }

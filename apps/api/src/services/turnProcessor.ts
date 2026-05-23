@@ -34,7 +34,10 @@ export async function processTurn(input: ProcessTurnInput): Promise<{
   fileChangeArtifacts: NonNullable<AgentRunResult["fileChangeArtifacts"]>;
   candidateRules: ReturnType<SignalRecyclerStore["listRules"]>;
 }> {
-  const preRunStatuses = await capturePreRunFileStatuses(input.workingDirectory);
+  const shouldCaptureFileArtifacts = shouldCaptureFileChangeArtifacts(input);
+  const preRunStatuses = shouldCaptureFileArtifacts
+    ? await capturePreRunFileStatuses(input.workingDirectory)
+    : undefined;
   const turn = await runTurn(input);
 
   const codexEvent = input.store.createEvent({
@@ -44,14 +47,14 @@ export async function processTurn(input: ProcessTurnInput): Promise<{
     body: turn.finalResponse,
     metadata: { items: turn.items.length }
   });
-  const fileChangeArtifacts = isOwnedSessionAdapter(turn.adapter)
+  const fileChangeArtifacts = shouldCaptureFileArtifacts && isOwnedSessionAdapter(turn.adapter)
     ? await recordFileChangeArtifactsFromItems({
         store: input.store,
         sessionId: input.sessionId,
         adapter: turn.adapter,
         workingDirectory: input.workingDirectory,
         items: turn.items,
-        preRunStatuses
+        ...(preRunStatuses ? { preRunStatuses } : {})
       })
     : [];
 
@@ -193,6 +196,14 @@ function shouldBuildContextEnvelope(adapter: AgentAdapter): boolean {
 
 function isOwnedSessionAdapter(adapter: Exclude<AgentAdapterId, "default">): boolean {
   return adapter === "mock" || adapter === "codex_cli";
+}
+
+function shouldCaptureFileChangeArtifacts(input: ProcessTurnInput): boolean {
+  if (input.agentAdapterRegistry) {
+    return isOwnedSessionAdapter(input.agentAdapterRegistry.resolve(input.adapter ?? "default").id);
+  }
+
+  return input.adapter === "mock" || input.adapter === "codex_cli";
 }
 
 function readSourceContextEnvelopeConfig(): {

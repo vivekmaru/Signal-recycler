@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   capturePreRunFileStatuses,
+  parsePorcelainStatus,
   parseUnifiedDiffHunks,
   recordFileChangeArtifactsFromItems
 } from "./fileChangeArtifacts.js";
@@ -47,6 +48,24 @@ describe("file change artifacts", () => {
         ]
       }
     ]);
+  });
+
+  it("parses NUL-delimited porcelain paths without shell-style quoting", () => {
+    const statuses = parsePorcelainStatus('?? a b.txt\0 M quoted "name".txt\0R  new name.txt\0old name.txt\0');
+
+    expect(statuses.get("a b.txt")).toBe("??");
+    expect(statuses.get('quoted "name".txt')).toBe(" M");
+    expect(statuses.get("new name.txt")).toBe("R ");
+    expect(statuses.has("old name.txt")).toBe(false);
+  });
+
+  it("detects pre-run status for paths with spaces", async () => {
+    const workdir = initRepo();
+    writeFileSync(join(workdir, "two words.txt"), "before\n", "utf8");
+
+    const statuses = await capturePreRunFileStatuses(workdir);
+
+    expect(statuses.get("two words.txt")).toBe("??");
   });
 
   it("records a durable artifact event with git-derived hunks", async () => {
