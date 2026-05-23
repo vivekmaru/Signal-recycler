@@ -107,20 +107,22 @@ export function runCompressorEval(input: RunCompressorEvalInput = {}): EvalSuite
   });
   results.unshift(...loaded.failures);
 
-  const totalTokensSaved = results.reduce(
+  const executedResults = results.filter((testCase) => testCase.metrics !== undefined);
+
+  const totalTokensSaved = executedResults.reduce(
     (sum, testCase) =>
       sum + Number(testCase.metrics?.find((item) => item.name === "tokens_saved")?.value ?? 0),
     0
   );
-  const reductionRatios = results.map((testCase) =>
+  const reductionRatios = executedResults.map((testCase) =>
     Number(testCase.metrics?.find((item) => item.name === "compression_reduction_ratio")?.value ?? 0)
   );
-  const retentionRatios = results.map((testCase) =>
+  const retentionRatios = executedResults.map((testCase) =>
     Number(
       testCase.metrics?.find((item) => item.name === "compressor_gold_retention_ratio")?.value ?? 0
     )
   );
-  const latencies = results.map((testCase) =>
+  const latencies = executedResults.map((testCase) =>
     Number(testCase.metrics?.find((item) => item.name === "compressor_latency_ms")?.value ?? 0)
   );
 

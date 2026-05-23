@@ -166,6 +166,50 @@ describe("compressor eval", () => {
       }
     });
   });
+
+  it("excludes fixture-load failures from compressor performance aggregates", () => {
+    const fixtureRoot = makeFixtureRoot("signal-recycler-compressor-eval-partial-");
+    writeFileSync(join(fixtureRoot, "broken.json"), "{ definitely not json\n", "utf8");
+    writeFixture(fixtureRoot, "valid.json", {
+      id: "fixture.valid",
+      title: "Valid fixture",
+      command: "pnpm test",
+      inputType: "shell_call_output",
+      output: [
+        "RUN v4.1.5",
+        ".".repeat(1900),
+        "FAIL src/example.test.ts > keeps the failure",
+        "AssertionError: expected true to be false"
+      ].join("\n"),
+      shouldCompress: true,
+      retainedNeedles: [
+        "FAIL src/example.test.ts > keeps the failure",
+        "AssertionError: expected true to be false"
+      ],
+      minReductionRatio: 0.4,
+      maxLatencyMs: 20
+    });
+
+    const result = runCompressorEval({ fixtureRoot });
+    const validCase = result.cases.find((testCase) => testCase.id === "compressor.fixture.valid");
+    const validReduction = validCase?.metrics?.find(
+      (item) => item.name === "compression_reduction_ratio"
+    )?.value;
+
+    expect(result.status).toBe("fail");
+    expect(result.metrics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "compressor_reduction_ratio_avg",
+          value: validReduction
+        }),
+        expect.objectContaining({
+          name: "compressor_gold_retention_ratio_avg",
+          value: 1
+        })
+      ])
+    );
+  });
 });
 
 function makeFixtureRoot(prefix: string): string {

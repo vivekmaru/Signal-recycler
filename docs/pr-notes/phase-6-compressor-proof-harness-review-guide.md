@@ -9,10 +9,11 @@ This slice starts Phase 6 by turning the existing lightweight compressor eval in
 - `apps/api/src/evals/suites/compressorEval.ts`
   - Loads JSON fixtures from `fixtures/compressor-outputs/`.
   - Reports structured failed cases when the fixture directory is missing, unreadable, empty, or contains malformed/invalid fixtures.
+  - Computes performance aggregates from executed compressor cases only, so fixture-load failures do not inject synthetic zeroes into reduction, retention, or latency metrics.
   - Measures reduction ratio, retained gold-line ratio, tokens saved, and per-fixture latency.
   - Emits suite-level averages, p95 latency, and Phase 6 target metrics.
 - `apps/api/src/evals/suites/compressorEval.test.ts`
-  - Covers fixture loading, reviewable gold-line loss failures, fixture-discovery precondition failures, parse failures, and target metric reporting.
+  - Covers fixture loading, reviewable gold-line loss failures, fixture-discovery precondition failures, parse failures, aggregate metric isolation, and target metric reporting.
 - `fixtures/compressor-outputs/`
   - Adds the first reusable compressor proof fixtures.
 - `docs/superpowers/plans/2026-05-23-phase-6-context-compressor-proof.md`
@@ -45,7 +46,7 @@ This slice starts Phase 6 by turning the existing lightweight compressor eval in
 - `git diff --check`
   - Passed.
 - Review follow-up: `pnpm --filter @signal-recycler/api exec vitest run src/evals/suites/compressorEval.test.ts`
-  - Passed, 1 file and 6 tests.
+  - Passed, 1 file and 7 tests.
 - Review follow-up: `pnpm --filter @signal-recycler/api eval`
   - Passed.
 - Review follow-up: `pnpm --filter @signal-recycler/api type-check`
