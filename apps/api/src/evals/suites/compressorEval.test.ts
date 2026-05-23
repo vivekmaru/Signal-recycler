@@ -167,6 +167,33 @@ describe("compressor eval", () => {
     });
   });
 
+  it("fails reviewably when fixture thresholds are outside supported bounds", () => {
+    const fixtureRoot = makeFixtureRoot("signal-recycler-compressor-eval-invalid-thresholds-");
+    writeFixture(fixtureRoot, "invalid-thresholds.json", {
+      id: "fixture.invalid-thresholds",
+      title: "Invalid threshold fixture",
+      command: "pnpm test",
+      inputType: "shell_call_output",
+      output: "RUN v4.1.5\nFAIL src/example.test.ts > invalid thresholds",
+      shouldCompress: true,
+      retainedNeedles: ["FAIL src/example.test.ts"],
+      minReductionRatio: 2,
+      maxLatencyMs: 0
+    });
+
+    const result = runCompressorEval({ fixtureRoot });
+
+    expect(result.status).toBe("fail");
+    expect(result.cases[0]).toMatchObject({
+      id: "compressor.fixture-load.invalid-thresholds.json",
+      status: "fail",
+      details: {
+        fixturePath: expect.stringContaining("invalid-thresholds.json"),
+        error: expect.stringContaining("Invalid minReductionRatio")
+      }
+    });
+  });
+
   it("excludes fixture-load failures from compressor performance aggregates", () => {
     const fixtureRoot = makeFixtureRoot("signal-recycler-compressor-eval-partial-");
     writeFileSync(join(fixtureRoot, "broken.json"), "{ definitely not json\n", "utf8");

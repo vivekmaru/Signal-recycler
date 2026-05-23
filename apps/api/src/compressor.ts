@@ -106,7 +106,7 @@ function isTypeScriptDiagnosticLine(line: string): boolean {
 function isTypeScriptContinuationLine(line: string): boolean {
   if (!/^\s+\S/.test(line)) return false
   if (/^\s*\d+\s+\|/.test(line)) return false
-  if (/^\s*\|\s*\^+/.test(line)) return false
+  if (/^\s*\|\s*(?:\^+|~+)/.test(line)) return false
   return true
 }
 

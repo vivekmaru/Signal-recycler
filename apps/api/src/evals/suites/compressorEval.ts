@@ -230,6 +230,12 @@ function normalizeCase(input: CompressionFixture, fixturePath: string): Compress
   ) {
     throw new Error(`Invalid compressor fixture: ${fixturePath}`);
   }
+  if (input.minReductionRatio < 0 || input.minReductionRatio > 1) {
+    throw new Error(`Invalid minReductionRatio in compressor fixture: ${fixturePath}`);
+  }
+  if (input.maxLatencyMs <= 0) {
+    throw new Error(`Invalid maxLatencyMs in compressor fixture: ${fixturePath}`);
+  }
   const output = typeof input.output === "string" ? input.output : renderOutputParts(input.outputParts);
   if (typeof output !== "string") {
     throw new Error(`Invalid compressor fixture output: ${fixturePath}`);

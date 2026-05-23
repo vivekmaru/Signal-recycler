@@ -79,6 +79,32 @@ describe("compressor", () => {
     expect(compressedOutput).not.toContain("|                        ^");
   });
 
+  it("drops TypeScript pretty underline marker lines that use tildes", () => {
+    const repeatedContext = [
+      "src/server/routes.ts",
+      "  17 | router.post('/orders', createOrder);",
+      "     |                        ~~~~~~~~~~~",
+      "  18 | router.post('/refunds', createRefund);",
+      ""
+    ].join("\n");
+    const output = [
+      "src/server/routes.ts(17,24): error TS2769: No overload matches this call.",
+      "  Overload 1 of 2, '(path: string, handler: RequestHandler): Router', gave the following error.",
+      ...Array.from({ length: 160 }, () => repeatedContext),
+      "Found 1 error in 1 file."
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(1);
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).toContain("src/server/routes.ts(17,24): error TS2769");
+    expect(compressedOutput).toContain("Overload 1 of 2");
+    expect(compressedOutput).toContain("Found 1 error in 1 file.");
+    expect(compressedOutput).not.toContain("17 | router.post('/orders', createOrder);");
+    expect(compressedOutput).not.toContain("|                        ~~~~~~~~~~~");
+  });
+
   it("should not compress '0 errors' output", () => {
     const output = "Successfully finished build. Found 0 errors and 0 failures." + ".".repeat(2000);
     const items = [{ type: "shell_call_output", output }];

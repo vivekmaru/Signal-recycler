@@ -10,7 +10,7 @@
 
 ---
 
-### Task 1: Add Compressor Proof Harness
+## Task 1: Add Compressor Proof Harness
 
 **Files:**
 - Modify: `apps/api/src/evals/suites/compressorEval.ts`
@@ -48,7 +48,7 @@ pnpm --filter @signal-recycler/api exec vitest run src/evals/suites/compressorEv
 
 Expected after implementation: pass.
 
-- [ ] **Step 4: Verify eval and type-check**
+- [x] **Step 4: Verify eval and type-check**
 
 Run:
 
@@ -60,7 +60,7 @@ git diff --check
 
 Expected: all pass.
 
-### Task 2: Add Vitest / pnpm Test Compressor
+## Task 2: Add Vitest / pnpm Test Compressor
 
 **Files:**
 - Modify: `apps/api/src/compressor.ts`
@@ -81,7 +81,7 @@ Add a focused command-output strategy that preserves Vitest failure signal and d
 
 Run targeted compressor tests, the compressor eval, API type-check, and `git diff --check`.
 
-### Task 3: Add TypeScript Diagnostics Compressor
+## Task 3: Add TypeScript Diagnostics Compressor
 
 **Files:**
 - Modify: `apps/api/src/compressor.ts`
