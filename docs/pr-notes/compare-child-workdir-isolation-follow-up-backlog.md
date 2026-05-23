@@ -2,11 +2,11 @@
 
 ## P1: Design Dirty-Baseline Snapshot Isolation
 
-Residual risk: compare now falls back when the source workdir has local changes because a clean detached worktree would not preserve the live dirty baseline.
+Residual risk: compare now falls back when the source workdir has local changes, ignored baseline files, or dirty submodules because a clean detached worktree would not preserve that live baseline.
 
 Beads: `idea-1-al9`
 
-Concrete next action: design a bounded local overlay or patch-application snapshot that can preserve dirty tracked and untracked source changes without copying ignored dependency/build folders or mutating the source workdir.
+Concrete next action: design a bounded local overlay or patch-application snapshot that can preserve dirty tracked changes, untracked files, required ignored files, and submodule worktree state without copying unnecessary dependency/build folders or mutating the source workdir.
 
 ## P2: Decide Whether Compare Snapshot Paths Should Be Durable
 

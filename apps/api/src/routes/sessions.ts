@@ -508,11 +508,31 @@ async function createCompareWorkdir(input: {
   try {
     const realSourceWorkingDirectory = await realpath(sourceWorkingDirectory);
     sourceRoot = await realpath(await gitOutput(realSourceWorkingDirectory, ["rev-parse", "--show-toplevel"]));
-    const status = await gitRawOutput(sourceRoot, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+    const status = await gitRawOutput(sourceRoot, [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+      "--ignore-submodules=none"
+    ]);
     if (status.length > 0) {
       return fallbackCompareWorkdir(
         sourceWorkingDirectory,
         "Source working directory has local changes, so compare isolation was skipped to preserve the live baseline."
+      );
+    }
+    const ignoredStatus = await gitRawOutput(sourceRoot, [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--ignored=matching",
+      "--ignore-submodules=none"
+    ]);
+    const hasIgnoredFiles = ignoredStatus.split("\0").some((entry) => entry.startsWith("!! "));
+    if (hasIgnoredFiles) {
+      return fallbackCompareWorkdir(
+        sourceWorkingDirectory,
+        "Source working directory has ignored files, so compare isolation was skipped to preserve the live baseline."
       );
     }
 
@@ -550,7 +570,13 @@ async function createCompareWorkdir(input: {
         // Best effort cleanup before falling back to the original workdir.
       }
     }
-    if (tempParent) await rm(tempParent, { recursive: true, force: true });
+    if (tempParent) {
+      try {
+        await rm(tempParent, { recursive: true, force: true });
+      } catch {
+        // Best effort cleanup before falling back to the original workdir.
+      }
+    }
     return fallbackCompareWorkdir(sourceWorkingDirectory, (error as Error).message);
   }
 }

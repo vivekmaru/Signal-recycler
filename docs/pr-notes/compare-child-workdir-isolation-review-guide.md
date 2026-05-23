@@ -13,19 +13,22 @@ Explicitly out of scope: multi-turn compare/replay semantics, visual diff UI cha
 - `apps/api/src/routes/sessions.ts`
   - Adds compare-leg workdir preparation before owned-session execution.
   - Uses `git worktree add --detach` from the source repository `HEAD` when the source workdir is clean.
+  - Treats dirty submodules and ignored files as live baseline state, so those cases fall back to the original workdir instead of comparing against an incomplete detached snapshot.
   - Records `Compare workdir isolated` or `Compare workdir isolation unavailable` events on child sessions.
   - Runs the leg through `processTurn` with the leg-specific working directory.
-  - Cleans temporary worktrees after the leg completes.
+  - Cleans temporary worktrees after the leg completes, with best-effort cleanup in the fallback path.
 
 - `apps/api/src/server.test.ts`
   - Updates the compare file artifact regression so each mock adapter writes through `input.workingDirectory`.
   - Verifies both compare legs touching the same path capture independent hunks.
   - Verifies the original workdir remains clean and child sessions record isolation audit events.
+  - Verifies ignored baseline files and dirty submodules force explicit fallback to the source workdir.
 
 ## Reviewer Focus Areas
 
 - Confirm compare leg workdirs are local Git snapshots, not network or cloud copies.
 - Confirm fallback is explicit in child session events and does not block compare execution when isolation is unavailable.
+- Confirm ignored files and dirty submodules are treated as source baseline state rather than silently omitted from detached worktrees.
 - Confirm file-change artifacts are captured from the leg workdir that the adapter actually used.
 - Confirm compare still disables learning and stays scoped to with-memory versus without-memory execution.
 - Confirm temporary worktree cleanup is best effort and failures are logged without masking the compare result.
@@ -33,6 +36,7 @@ Explicitly out of scope: multi-turn compare/replay semantics, visual diff UI cha
 ## Known Non-Blockers And Expected Warnings
 
 - Dirty source workdirs intentionally fall back to the original directory to preserve the live baseline instead of silently comparing against a clean `HEAD` snapshot.
+- Ignored files and dirty submodules also intentionally fall back to the original directory, because a detached worktree cannot represent that live baseline without a separate snapshot/overlay design.
 - Artifact metadata records the isolated workdir path used for capture even though the temporary worktree is cleaned up after the leg finishes.
 - Compare remains single-turn and uses the latest recorded prompt artifact.
 
@@ -43,9 +47,13 @@ Explicitly out of scope: multi-turn compare/replay semantics, visual diff UI cha
 - `pnpm --filter @signal-recycler/api exec vitest run src/server.test.ts src/services/fileChangeArtifacts.test.ts --runInBand`
   - Failed because Vitest 4.1.5 does not support `--runInBand`; rerun without that option.
 - `pnpm --filter @signal-recycler/api exec vitest run src/server.test.ts src/services/fileChangeArtifacts.test.ts`
-  - Passed: 2 test files, 93 tests.
+  - Passed initially: 2 test files, 93 tests.
+- `pnpm --filter @signal-recycler/api exec vitest run src/server.test.ts -t "ignored baseline|submodules have local changes"`
+  - Failed before review follow-up because the ignored-file status command used an unsupported Git flag combination; passed after parsing ignored entries from supported porcelain status output.
+- `pnpm --filter @signal-recycler/api exec vitest run src/server.test.ts src/services/fileChangeArtifacts.test.ts`
+  - Passed after review follow-up: 2 test files, 95 tests.
 - `pnpm --filter @signal-recycler/api type-check`
-  - Passed.
+  - Passed before and after review follow-up.
 - `pnpm type-check`
   - Passed across shared, CLI, API, and web packages.
 - `git diff --check`
