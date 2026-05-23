@@ -26,6 +26,21 @@ Signal Recycler remains the runtime source of truth for memory. `AGENTS.md` and 
 - Treat memory provenance and project isolation as correctness requirements, not polish.
 - When a review surfaces a residual risk, either fix it in the branch or record it in the follow-up backlog with enough detail to be actionable.
 
+## Review-Learned Engineering Rules
+
+These rules are repo-agnostic lessons from prior review feedback. Apply them when they fit the task; do not cargo-cult them into unrelated code.
+
+- When building an eval, proof harness, fixture loader, importer, or file-backed workflow, test the failure contract as carefully as the success path. Cover missing directories, empty inputs, malformed files, partial valid/invalid input sets, setup failures, cleanup failures, and the zero-executed-cases path.
+- Do not let harness setup failures masquerade as poor product metrics. Aggregate quality, retention, latency, or performance metrics from executed cases only, and report setup/load failures as explicit failed cases.
+- When writing parsers, compressors, filters, CLI bridges, or regex-driven classifiers, use realistic input fixtures before broadening logic. Include ANSI color, package-manager wrappers, continuation lines, quoted paths, spaces, submodules, malformed records, mixed success/failure summaries, and failures hidden in the middle of long output.
+- For any lossy reducer such as compression, summarization, filtering, dedupe, or event coalescing, prove retention of actionable details, not just size reduction. The test should fail if the human/debugging signal disappears.
+- Treat side effects by their role in the user path. Primary execution failures should become visible terminal failures; audit, logging, telemetry, and persistence side effects should be isolated and captured without breaking otherwise successful primary responses.
+- For async UI, streaming, polling, and retry flows, model identity explicitly. Test stale responses, session switches, concurrent operations, retry/poll transitions, populated-data-plus-error states, and terminal lifecycle events.
+- For filesystem and git workflows, assume hostile local reality. Test unreadable paths, ignored files, untracked directories, literal path handling, submodules/gitlinks, command failure, partial success, symlink boundaries, and configured-root versus ambient-cwd behavior.
+- Create resources at the boundary that owns their configuration and lifetime. Lazy-create when workdir/config can vary or fail, reuse shared stores when state must be consistent, and close resources when initialization or route handling throws.
+- Documentation, PR notes, and product claims must match implemented and verified behavior. State future architecture as future work, classify residual risk, and include a concrete next action for deferred items.
+- When stacking PRs, rebase dependent branches after the base branch changes, rerun targeted verification, and inspect thread-aware review state rather than relying only on top-level bot comments.
+
 ## Phase Boundary Rules
 
 Use the roadmap phase success criteria, not an empty Beads queue, to decide whether a phase is complete.
