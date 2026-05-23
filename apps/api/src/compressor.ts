@@ -52,14 +52,44 @@ function isNoisyContent(text: string): boolean {
 
 function tryCompressTypeScriptDiagnostics(output: string): { output: string; charsRemoved: number } | null {
   const lines = output.split(/\r?\n/)
-  const diagnosticLines = lines.filter((line) => isTypeScriptDiagnosticLine(line))
-  if (diagnosticLines.length === 0) return null
+  const retainedLines: string[] = []
+  let diagnosticLines = 0
+  let continuationLines = 0
+  let summaryLines = 0
+  let retainingContinuation = false
 
-  const summaryLines = lines.filter((line) => isTypeScriptSummaryLine(line))
-  const retainedLines = [...diagnosticLines, ...summaryLines]
+  for (const line of lines) {
+    if (isTypeScriptDiagnosticLine(line)) {
+      retainedLines.push(line)
+      diagnosticLines++
+      retainingContinuation = true
+      continue
+    }
+
+    if (isTypeScriptSummaryLine(line)) {
+      retainedLines.push(line)
+      summaryLines++
+      retainingContinuation = false
+      continue
+    }
+
+    if (retainingContinuation && isTypeScriptContinuationLine(line)) {
+      retainedLines.push(line)
+      continuationLines++
+      continue
+    }
+
+    if (line.trim() !== "") {
+      retainingContinuation = false
+    }
+  }
+
+  if (diagnosticLines === 0) return null
+
   const marker = [
-    `[Signal Recycler: compressed TypeScript diagnostics; retained ${diagnosticLines.length} diagnostic line(s)`,
-    summaryLines.length > 0 ? ` and ${summaryLines.length} summary line(s)]` : "]"
+    `[Signal Recycler: compressed TypeScript diagnostics; retained ${diagnosticLines} diagnostic line(s)`,
+    continuationLines > 0 ? `, ${continuationLines} continuation line(s)` : "",
+    summaryLines > 0 ? ` and ${summaryLines} summary line(s)]` : "]"
   ].join("")
   const compressedOutput = [marker, ...retainedLines].join("\n")
   const netRemoved = output.length - compressedOutput.length
@@ -71,6 +101,13 @@ function tryCompressTypeScriptDiagnostics(output: string): { output: string; cha
 
 function isTypeScriptDiagnosticLine(line: string): boolean {
   return /^.+\(\d+,\d+\): (?:error|warning) TS\d+: .+$/.test(line)
+}
+
+function isTypeScriptContinuationLine(line: string): boolean {
+  if (!/^\s+\S/.test(line)) return false
+  if (/^\s*\d+\s+\|/.test(line)) return false
+  if (/^\s*\|\s*\^+/.test(line)) return false
+  return true
 }
 
 function isTypeScriptSummaryLine(line: string): boolean {

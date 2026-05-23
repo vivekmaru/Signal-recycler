@@ -48,6 +48,37 @@ describe("compressor", () => {
     expect(compressedOutput).not.toContain("41 | export function CheckoutPanel()");
   });
 
+  it("preserves TypeScript diagnostic continuation lines while dropping pretty source frames", () => {
+    const repeatedContext = [
+      "src/server/routes.ts",
+      "  17 | router.post('/orders', createOrder);",
+      "     |                        ^",
+      "  18 | router.post('/refunds', createRefund);",
+      ""
+    ].join("\n");
+    const output = [
+      "src/server/routes.ts(17,24): error TS2769: No overload matches this call.",
+      "  Overload 1 of 2, '(path: string, handler: RequestHandler): Router', gave the following error.",
+      "    Argument of type '(input: CreateOrderInput) => Promise<Order>' is not assignable to parameter of type 'RequestHandler'.",
+      "  Overload 2 of 2, '(path: RegExp, handler: RequestHandler): Router', gave the following error.",
+      ...Array.from({ length: 160 }, () => repeatedContext),
+      "src/server/routes.ts(18,25): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "Found 2 errors in 1 file."
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(1);
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).toContain("src/server/routes.ts(17,24): error TS2769: No overload matches this call.");
+    expect(compressedOutput).toContain("Overload 1 of 2");
+    expect(compressedOutput).toContain("Argument of type '(input: CreateOrderInput) => Promise<Order>'");
+    expect(compressedOutput).toContain("Overload 2 of 2");
+    expect(compressedOutput).toContain("src/server/routes.ts(18,25): error TS2322");
+    expect(compressedOutput).not.toContain("17 | router.post('/orders', createOrder);");
+    expect(compressedOutput).not.toContain("|                        ^");
+  });
+
   it("should not compress '0 errors' output", () => {
     const output = "Successfully finished build. Found 0 errors and 0 failures." + ".".repeat(2000);
     const items = [{ type: "shell_call_output", output }];
