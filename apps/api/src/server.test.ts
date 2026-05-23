@@ -92,6 +92,54 @@ describe("api", () => {
     });
   });
 
+  it("reports context index readiness in config when FTS is available", async () => {
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store: createStore(":memory:"),
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      },
+      contextIndexDbPath: ":memory:"
+    });
+
+    const response = await app.inject({ method: "GET", url: "/api/config" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      contextIndex: {
+        available: true,
+        status: "available",
+        error: null
+      }
+    });
+  });
+
+  it("reports context index readiness errors in config when FTS is unavailable", async () => {
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store: createStore(":memory:"),
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      },
+      contextIndexStoreFactory: () => {
+        throw new Error("FTS5 extension is unavailable");
+      }
+    });
+
+    const response = await app.inject({ method: "GET", url: "/api/config" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      contextIndex: {
+        available: false,
+        status: "unavailable",
+        error: {
+          message: "FTS5 extension is unavailable"
+        }
+      }
+    });
+  });
+
   it("returns the latest local eval report summary", async () => {
     const evalReportDir = mkdtempSync(join(tmpdir(), "signal-recycler-eval-report-"));
     writeFileSync(

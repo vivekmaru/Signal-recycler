@@ -2,6 +2,7 @@ import type {
   AgentAdapter,
   ContextChunk,
   ContextIndexStatus,
+  ContextIndexReadiness,
   ContextRetrievalRequest,
   ContextRetrievalResult,
   EvalReportSummary,
@@ -24,6 +25,7 @@ export type ApiConfig = {
     basename: string | null;
     isSmoke: boolean;
   };
+  contextIndex: ContextIndexReadiness;
 };
 
 export async function fetchConfig(): Promise<ApiConfig> {

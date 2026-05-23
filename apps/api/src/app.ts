@@ -1,6 +1,7 @@
 import path from "node:path";
 import cors from "@fastify/cors";
 import Fastify, { type FastifyInstance } from "fastify";
+import { type ContextIndexReadiness } from "@signal-recycler/shared";
 import { registerContextIndexRoutes } from "./routes/contextIndex.js";
 import { registerDemoRoutes } from "./routes/demo.js";
 import { registerEvalRoutes } from "./routes/evals.js";
@@ -91,7 +92,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       database: {
         basename: databasePath ? path.basename(databasePath) : null,
         isSmoke: databasePath.includes("smoke")
-      }
+      },
+      contextIndex: contextIndexReadiness()
     };
   });
 
@@ -109,4 +111,23 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   await registerProxyRoutes(app, options);
 
   return app;
+
+  function contextIndexReadiness(): ContextIndexReadiness {
+    const readiness = contextIndexStore.get();
+    if (readiness.ok) {
+      return {
+        available: true,
+        status: "available",
+        error: null
+      };
+    }
+
+    return {
+      available: false,
+      status: "unavailable",
+      error: {
+        message: readiness.error.message
+      }
+    };
+  }
 }
