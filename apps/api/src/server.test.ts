@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -2031,6 +2031,121 @@ describe("api", () => {
       expect.arrayContaining([
         expect.objectContaining({
           metadata: expect.objectContaining({ isolated: true, strategy: "git_worktree" })
+        })
+      ])
+    );
+  });
+
+  it("isolates compare child sessions with dirty tracked and untracked source files", async () => {
+    const workingDirectory = mkdtempSync(join(tmpdir(), "signal-recycler-compare-dirty-snapshot-"));
+    execFileSync("git", ["-C", workingDirectory, "init"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "config", "user.email", "test@example.com"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "config", "user.name", "Signal Recycler Test"], { stdio: "ignore" });
+    writeFileSync(join(workingDirectory, ".gitignore"), "ignored-cache/\n", "utf8");
+    writeFileSync(join(workingDirectory, "answer.txt"), "baseline\n", "utf8");
+    writeFileSync(join(workingDirectory, "context.txt"), "clean context\n", "utf8");
+    execFileSync("git", ["-C", workingDirectory, "add", ".gitignore", "answer.txt", "context.txt"], {
+      stdio: "ignore"
+    });
+    execFileSync("git", ["-C", workingDirectory, "commit", "-m", "initial"], { stdio: "ignore" });
+    writeFileSync(join(workingDirectory, "context.txt"), "dirty tracked context\n", "utf8");
+    writeFileSync(join(workingDirectory, "scratch.md"), "dirty untracked note\n", "utf8");
+    mkdirSync(join(workingDirectory, "ignored-cache"), { recursive: true });
+    writeFileSync(join(workingDirectory, "ignored-cache", "build.log"), "ignored build output\n", "utf8");
+    const sourceStatusBefore = execFileSync("git", ["-C", workingDirectory, "status", "--porcelain=v1"], {
+      encoding: "utf8"
+    });
+    const store = createStore(":memory:");
+    const adapterWorkdirs: string[] = [];
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      workingDirectory,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {
+          mock: {
+            id: "mock",
+            run: async (input) => {
+              if (!input.workingDirectory) throw new Error("Expected compare leg working directory");
+              adapterWorkdirs.push(input.workingDirectory);
+              expect(readFileSync(join(input.workingDirectory, "context.txt"), "utf8")).toBe(
+                "dirty tracked context\n"
+              );
+              expect(readFileSync(join(input.workingDirectory, "scratch.md"), "utf8")).toBe(
+                "dirty untracked note\n"
+              );
+              expect(existsSync(join(input.workingDirectory, "ignored-cache", "build.log"))).toBe(false);
+              const content = input.prompt.includes("Use pnpm for package scripts.")
+                ? "with dirty memory\n"
+                : "without dirty memory\n";
+              writeFileSync(join(input.workingDirectory, "answer.txt"), content, "utf8");
+              return {
+                finalResponse: content.trim(),
+                items: [
+                  {
+                    id: `dirty_patch_${content.trim().replaceAll(" ", "_")}`,
+                    type: "file_change",
+                    status: "completed",
+                    changes: [{ path: "answer.txt", kind: "update" }]
+                  }
+                ]
+              };
+            }
+          }
+        }
+      })
+    });
+    store.approveRule(
+      store.createRuleCandidate({
+        projectId: TEST_APP_OPTIONS.projectId,
+        category: "package-manager",
+        rule: "Use pnpm for package scripts.",
+        reason: "The workspace uses pnpm."
+      }).id
+    );
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: { title: "Dirty source" } });
+    const id = session.json().id;
+    store.createEvent({
+      sessionId: id,
+      category: "codex_event",
+      title: "User prompt",
+      body: "Please inspect the dirty baseline.",
+      metadata: { phase: "input", adapter: "mock" }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(200);
+    expect(compare.json().withMemory.result.fileChangeArtifacts[0].files[0]).toMatchObject({
+      path: "answer.txt",
+      captureStatus: "captured"
+    });
+    expect(compare.json().withoutMemory.result.fileChangeArtifacts[0].files[0]).toMatchObject({
+      path: "answer.txt",
+      captureStatus: "captured"
+    });
+    expect(adapterWorkdirs).toHaveLength(2);
+    expect(adapterWorkdirs[0]).not.toBe(workingDirectory);
+    expect(adapterWorkdirs[1]).not.toBe(workingDirectory);
+    expect(adapterWorkdirs[0]).not.toBe(adapterWorkdirs[1]);
+    expect(execFileSync("git", ["-C", workingDirectory, "status", "--porcelain=v1"], { encoding: "utf8" })).toBe(
+      sourceStatusBefore
+    );
+    const childEvents = [
+      ...store.listEvents(compare.json().withMemory.session.id),
+      ...store.listEvents(compare.json().withoutMemory.session.id)
+    ];
+    expect(childEvents.filter((event) => event.title === "Compare workdir isolated")).toHaveLength(2);
+    expect(childEvents.filter((event) => event.title === "Compare workdir isolated")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          metadata: expect.objectContaining({ isolated: true, strategy: "git_worktree_overlay" })
         })
       ])
     );

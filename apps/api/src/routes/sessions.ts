@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -490,7 +490,7 @@ async function runSessionArtifact(input: {
 type CompareWorkdir = {
   workingDirectory: string;
   isolated: boolean;
-  strategy: "git_worktree" | "original_workdir";
+  strategy: "git_worktree" | "git_worktree_overlay" | "original_workdir";
   message: string;
   reason?: string;
   cleanup: () => Promise<void>;
@@ -515,10 +515,11 @@ async function createCompareWorkdir(input: {
       "--untracked-files=all",
       "--ignore-submodules=none"
     ]);
-    if (status.length > 0) {
+    const hasLocalChanges = status.length > 0;
+    if (hasLocalChanges && (await hasDirtySubmodules(sourceRoot))) {
       return fallbackCompareWorkdir(
         sourceWorkingDirectory,
-        "Source working directory has local changes, so compare isolation was skipped to preserve the live baseline."
+        "Source working directory has dirty submodules with local changes, so compare isolation was skipped to preserve the live baseline."
       );
     }
     const ignoredStatus = await gitRawOutput(sourceRoot, [
@@ -529,7 +530,7 @@ async function createCompareWorkdir(input: {
       "--ignore-submodules=none"
     ]);
     const hasIgnoredFiles = ignoredStatus.split("\0").some((entry) => entry.startsWith("!! "));
-    if (hasIgnoredFiles) {
+    if (hasIgnoredFiles && !hasLocalChanges) {
       return fallbackCompareWorkdir(
         sourceWorkingDirectory,
         "Source working directory has ignored files, so compare isolation was skipped to preserve the live baseline."
@@ -548,13 +549,18 @@ async function createCompareWorkdir(input: {
     tempParent = await mkdtemp(path.join(os.tmpdir(), "signal-recycler-compare-"));
     worktreeRoot = path.join(tempParent, input.mode);
     await execGit(sourceRoot, ["worktree", "add", "--detach", worktreeRoot, "HEAD"]);
+    if (hasLocalChanges) {
+      await applySourceOverlay({ sourceRoot, worktreeRoot });
+    }
     const workingDirectory = relativeWorkdir ? path.join(worktreeRoot, relativeWorkdir) : worktreeRoot;
 
     return {
       workingDirectory,
       isolated: true,
-      strategy: "git_worktree",
-      message: `Compare leg is running in isolated Git worktree ${workingDirectory}.`,
+      strategy: hasLocalChanges ? "git_worktree_overlay" : "git_worktree",
+      message: hasLocalChanges
+        ? `Compare leg is running in isolated Git worktree ${workingDirectory} with a bounded dirty-source overlay.`
+        : `Compare leg is running in isolated Git worktree ${workingDirectory}.`,
       cleanup: async () => {
         if (sourceRoot && worktreeRoot) {
           await execGit(sourceRoot, ["worktree", "remove", "--force", worktreeRoot]);
@@ -590,6 +596,59 @@ function fallbackCompareWorkdir(workingDirectory: string, reason: string): Compa
     message: `Compare leg is using the original working directory because isolation was unavailable: ${reason}`,
     cleanup: async () => undefined
   };
+}
+
+async function applySourceOverlay(input: { sourceRoot: string; worktreeRoot: string }): Promise<void> {
+  const trackedPatch = await gitRawOutput(input.sourceRoot, ["diff", "--binary", "HEAD", "--"]);
+  if (trackedPatch.length > 0) {
+    const patchPath = path.join(path.dirname(input.worktreeRoot), "source-workdir.patch");
+    await writeFile(patchPath, trackedPatch, "utf8");
+    await execGit(input.worktreeRoot, ["apply", "--binary", "--whitespace=nowarn", patchPath]);
+  }
+
+  const untrackedOutput = await gitRawOutput(input.sourceRoot, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  for (const relativePath of splitNullOutput(untrackedOutput)) {
+    const sourcePath = path.join(input.sourceRoot, relativePath);
+    const targetPath = path.join(input.worktreeRoot, relativePath);
+    if (!isPathInside(input.sourceRoot, sourcePath) || !isPathInside(input.worktreeRoot, targetPath)) {
+      throw new Error(`Refusing to copy unsafe untracked path into compare overlay: ${relativePath}`);
+    }
+    await mkdir(path.dirname(targetPath), { recursive: true });
+    await cp(sourcePath, targetPath, { errorOnExist: true, force: false, verbatimSymlinks: true });
+  }
+}
+
+async function hasDirtySubmodules(sourceRoot: string): Promise<boolean> {
+  const submodulePathKeys = (
+    await gitRawOutput(sourceRoot, ["config", "--file", ".gitmodules", "--name-only", "--get-regexp", "path"]).catch(
+      () => ""
+    )
+  )
+    .split("\n")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+
+  for (const submodulePathKey of submodulePathKeys) {
+    const submodulePath = await gitOutput(sourceRoot, ["config", "--file", ".gitmodules", "--get", submodulePathKey]);
+    const status = await gitRawOutput(path.join(sourceRoot, submodulePath), [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+      "--ignore-submodules=none"
+    ]).catch(() => "");
+    if (status.length > 0) return true;
+  }
+  return false;
+}
+
+function splitNullOutput(output: string): string[] {
+  return output.split("\0").filter((entry) => entry.length > 0);
+}
+
+function isPathInside(root: string, candidate: string): boolean {
+  const relativePath = path.relative(root, candidate);
+  return relativePath === "" || (!relativePath.startsWith("..") && !path.isAbsolute(relativePath));
 }
 
 async function gitOutput(cwd: string, args: string[]): Promise<string> {
