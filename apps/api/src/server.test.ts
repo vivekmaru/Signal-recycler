@@ -1887,6 +1887,7 @@ describe("api", () => {
     execFileSync("git", ["-C", workingDirectory, "add", "answer.txt"], { stdio: "ignore" });
     execFileSync("git", ["-C", workingDirectory, "commit", "-m", "initial"], { stdio: "ignore" });
     const store = createStore(":memory:");
+    const adapterWorkdirs: string[] = [];
     store.approveRule(
       store.createRuleCandidate({
         projectId: TEST_APP_OPTIONS.projectId,
@@ -1910,10 +1911,12 @@ describe("api", () => {
           mock: {
             id: "mock",
             run: async (input) => {
+              if (!input.workingDirectory) throw new Error("Expected compare leg working directory");
+              adapterWorkdirs.push(input.workingDirectory);
               const content = input.prompt.includes("Use pnpm for package scripts.")
                 ? "with memory\n"
                 : "without memory\n";
-              writeFileSync(join(workingDirectory, "answer.txt"), content, "utf8");
+              writeFileSync(join(input.workingDirectory, "answer.txt"), content, "utf8");
               return {
                 finalResponse: content.trim(),
                 items: [
@@ -1960,15 +1963,29 @@ describe("api", () => {
     );
     expect(compare.json().withoutMemory.result.fileChangeArtifacts[0].files[0]).toMatchObject({
       path: "answer.txt",
-      captureStatus: "unavailable",
-      statusMessage: "Pre-existing changes prevented isolated hunk capture for this path.",
-      hunks: []
+      captureStatus: "captured"
     });
+    expect(compare.json().withoutMemory.result.fileChangeArtifacts[0].files[0].hunks[0].lines).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: "add", content: "without memory" })])
+    );
+    expect(adapterWorkdirs).toHaveLength(2);
+    expect(adapterWorkdirs[0]).not.toBe(workingDirectory);
+    expect(adapterWorkdirs[1]).not.toBe(workingDirectory);
+    expect(adapterWorkdirs[0]).not.toBe(adapterWorkdirs[1]);
+    expect(execFileSync("git", ["-C", workingDirectory, "status", "--porcelain=v1"], { encoding: "utf8" })).toBe("");
     const childEvents = [
       ...store.listEvents(compare.json().withMemory.session.id),
       ...store.listEvents(compare.json().withoutMemory.session.id)
     ];
     expect(childEvents.filter((event) => event.category === "file_change_artifact")).toHaveLength(2);
+    expect(childEvents.filter((event) => event.title === "Compare workdir isolated")).toHaveLength(2);
+    expect(childEvents.filter((event) => event.title === "Compare workdir isolated")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          metadata: expect.objectContaining({ isolated: true, strategy: "git_worktree" })
+        })
+      ])
+    );
   });
 
   it("does not let compare legs create or approve project memory", async () => {
