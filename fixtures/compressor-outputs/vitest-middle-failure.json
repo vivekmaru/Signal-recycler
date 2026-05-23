@@ -1,0 +1,35 @@
+{
+  "id": "vitest-middle-failure",
+  "title": "Vitest middle failure signals are retained",
+  "command": "pnpm test",
+  "inputType": "shell_call_output",
+  "outputParts": [
+    {
+      "text": "RUN v4.1.5 /repo\n"
+    },
+    {
+      "text": " ✓ src/passing.test.ts > fixture\n",
+      "repeat": 140
+    },
+    {
+      "text": "FAIL src/math.test.ts > calculator > adds rounded totals\nAssertionError: expected 41 to be 42\n ❯ src/math.test.ts:27:16\n"
+    },
+    {
+      "text": " ✓ src/trailing.test.ts > fixture\n",
+      "repeat": 140
+    },
+    {
+      "text": " Test Files  1 failed | 279 passed (280)\n      Tests  1 failed | 520 passed (521)\n   Duration  20.14s\n"
+    }
+  ],
+  "shouldCompress": true,
+  "retainedNeedles": [
+    "FAIL src/math.test.ts > calculator > adds rounded totals",
+    "AssertionError: expected 41 to be 42",
+    "src/math.test.ts:27:16",
+    "Test Files  1 failed | 279 passed (280)",
+    "Tests  1 failed | 520 passed (521)"
+  ],
+  "minReductionRatio": 0.7,
+  "maxLatencyMs": 20
+}

@@ -135,40 +135,206 @@ describe("compressor", () => {
     expect(compressedOutput).not.toContain("|       ~~~~~");
   });
 
+  it("preserves Vitest failure signals when noisy output is compressed", () => {
+    const output = [
+      " WARN  vite cache warning before test output",
+      "RUN v4.1.5 /repo",
+      ...Array.from({ length: 120 }, (_, index) => ` ✓ src/passing-${index}.test.ts > fixture ${index}`),
+      "FAIL src/math.test.ts > calculator > adds rounded totals",
+      "AssertionError: expected 41 to be 42",
+      " ❯ src/math.test.ts:27:16",
+      ...Array.from({ length: 120 }, (_, index) => ` ✓ src/trailing-${index}.test.ts > fixture ${index}`),
+      " Test Files  1 failed | 239 passed (240)",
+      "      Tests  1 failed | 412 passed (413)",
+      "   Duration  18.51s"
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(1);
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).toContain("FAIL src/math.test.ts > calculator > adds rounded totals");
+    expect(compressedOutput).toContain("AssertionError: expected 41 to be 42");
+    expect(compressedOutput).toContain("src/math.test.ts:27:16");
+    expect(compressedOutput).toContain("Test Files  1 failed | 239 passed (240)");
+    expect(compressedOutput).toContain("Tests  1 failed | 412 passed (413)");
+    expect(compressedOutput).not.toContain("src/passing-42.test.ts");
+  });
+
+  it("preserves pnpm recursive Vitest failure wrappers", () => {
+    const output = [
+      ...Array.from({ length: 80 }, (_, index) => `packages/api noisy setup line ${index}`),
+      "/repo/apps/api:",
+      " ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL Command failed with exit code 1: vitest run src/compressor.test.ts",
+      ...Array.from({ length: 80 }, (_, index) => `packages/api noisy teardown line ${index}`)
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(1);
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).toContain("/repo/apps/api:");
+    expect(compressedOutput).toContain(
+      "ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL Command failed with exit code 1: vitest run src/compressor.test.ts"
+    );
+    expect(compressedOutput).not.toContain("noisy setup line 40");
+  });
+
+  it("does not treat unrelated pnpm recursive failures as test output", () => {
+    const output = [
+      ...Array.from({ length: 80 }, (_, index) => `build setup line ${index}`),
+      "/repo/apps/api:",
+      " ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL Command failed with exit code 1: pnpm build",
+      ...Array.from({ length: 80 }, (_, index) => `build teardown line ${index}`)
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).not.toContain("[Signal Recycler: omitted");
+    expect(compressedOutput).toContain("build setup line 0");
+    expect(compressedOutput).toContain("build teardown line 79");
+  });
+
+  it("does not route non-Vitest pnpm test failures through the Vitest line filter", () => {
+    const output = [
+      ...Array.from({ length: 20 }, (_, index) => `tap setup line ${index}`),
+      "/repo/apps/api:",
+      " ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL Command failed with exit code 1: pnpm test",
+      "not ok 12 should persist user settings",
+      "  error: expected persisted value to match fixture",
+      "  at test/persistence.test.js:44:7",
+      ...Array.from({ length: 20 }, (_, index) => `tap teardown line ${index}`)
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).not.toContain("[Signal Recycler: omitted");
+    expect(compressedOutput).toContain("not ok 12 should persist user settings");
+    expect(compressedOutput).toContain("expected persisted value to match fixture");
+  });
+
+  it("preserves ANSI-colored Vitest failures, standard errors, stack frames, and assertion diffs", () => {
+    const red = "\u001B[31m";
+    const green = "\u001B[32m";
+    const clear = "\u001B[39m";
+    const output = [
+      `${red}RUN v4.1.5 /repo${clear}`,
+      ...Array.from({ length: 120 }, (_, index) => ` ${green}✓${clear} src/passing-${index}.test.ts > fixture ${index}`),
+      `${red}FAIL${clear} src/config.test.ts > loads settings`,
+      `${red}TypeError: Cannot read properties of undefined${clear}`,
+      ` ${red}❯${clear} src/config.ts:42:9`,
+      "    at loadConfig (/repo/apps/api/src/config.ts:42:9)",
+      "- Expected",
+      "+ Received",
+      ...Array.from({ length: 120 }, (_, index) => ` teardown line ${index}`),
+      " Test Files  1 failed | 239 passed (240)",
+      "      Tests  1 failed | 412 passed (413)"
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(1);
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).toContain(`${red}FAIL${clear} src/config.test.ts > loads settings`);
+    expect(compressedOutput).toContain(`${red}TypeError: Cannot read properties of undefined${clear}`);
+    expect(compressedOutput).toContain(` ${red}❯${clear} src/config.ts:42:9`);
+    expect(compressedOutput).toContain("at loadConfig (/repo/apps/api/src/config.ts:42:9)");
+    expect(compressedOutput).toContain("- Expected");
+    expect(compressedOutput).toContain("+ Received");
+    expect(compressedOutput).not.toContain("src/passing-42.test.ts");
+  });
+
+  it("preserves broader JavaScript and Node coded error headlines", () => {
+    const output = [
+      "RUN v4.1.5 /repo",
+      ...Array.from({ length: 120 }, (_, index) => ` ✓ src/passing-${index}.test.ts > fixture ${index}`),
+      "FAIL src/errors.test.ts > reports range failures",
+      "RangeError: Maximum call stack size exceeded",
+      " ❯ src/errors.ts:12:3",
+      "FAIL src/node-error.test.ts > reports coded node failures",
+      "TypeError [ERR_INVALID_ARG_TYPE]: The \"path\" argument must be of type string.",
+      " ❯ src/node-error.ts:8:11",
+      ...Array.from({ length: 120 }, (_, index) => ` teardown line ${index}`),
+      " Test Files  2 failed | 239 passed (241)",
+      "      Tests  2 failed | 412 passed (414)"
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(1);
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).toContain("RangeError: Maximum call stack size exceeded");
+    expect(compressedOutput).toContain(
+      "TypeError [ERR_INVALID_ARG_TYPE]: The \"path\" argument must be of type string."
+    );
+    expect(compressedOutput).not.toContain("src/passing-42.test.ts");
+  });
+
+  it("does not keep passing titles that merely contain expected to", () => {
+    const output = [
+      "RUN v4.1.5 /repo",
+      ...Array.from({ length: 120 }, (_, index) => ` ✓ src/passing-${index}.test.ts > should be expected to pass ${index}`),
+      "FAIL src/math.test.ts > calculator > reports the real failure",
+      "AssertionError: expected 41 to be 42",
+      " ❯ src/math.test.ts:27:16",
+      ...Array.from({ length: 120 }, (_, index) => ` ✓ src/trailing-${index}.test.ts > should be expected to pass ${index}`),
+      " Test Files  1 failed | 239 passed (240)",
+      "      Tests  1 failed | 412 passed (413)"
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(1);
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).toContain("FAIL src/math.test.ts > calculator > reports the real failure");
+    expect(compressedOutput).toContain("AssertionError: expected 41 to be 42");
+    expect(compressedOutput).not.toContain("should be expected to pass 42");
+  });
+
+  it("does not fall back to generic compression for identified Vitest output", () => {
+    const output = [
+      "RUN v4.1.5 /repo",
+      ...Array.from({ length: 35 }, (_, index) => `expected value ${index} to equal ${index}`),
+      "FAIL src/middle.test.ts > failure that generic head tail would drop",
+      ...Array.from({ length: 35 }, (_, index) => `expected trailing value ${index} to equal ${index}`)
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(0);
+    expect(result.items[0]).toEqual(items[0]);
+  });
+
   it("should not compress '0 errors' output", () => {
     const output = "Successfully finished build. Found 0 errors and 0 failures." + ".".repeat(2000);
     const items = [{ type: "shell_call_output", output }];
     const result = compressHistory(items);
-    
+
     expect(result.compressions).toBe(0);
     expect(result.items[0]).toEqual(items[0]);
   });
 
   it("should preserve the error if it is at the end of the output", () => {
-    // 2000 dots + error at the end. Total ~2025 chars.
-    // KEEP_HEAD(400) + KEEP_TAIL(400) = 800 kept.
-    // Error is in the last 400 chars, so it should be preserved.
     const head = "Starting process...\n" + ".".repeat(2000) + "\n";
     const error = "CRITICAL ERROR: Disk full";
     const output = head + error;
     const items = [{ type: "shell_call_output", output }];
     const result = compressHistory(items);
-    
+
     expect(result.compressions).toBe(1);
-    const compressedOutput = (result.items[0] as any).output;
+    const compressedOutput = (result.items[0] as { output: string }).output;
     expect(compressedOutput).toContain(error);
     expect(compressedOutput).toContain("Starting process...");
     expect(compressedOutput).toContain("[Signal Recycler: compressed");
   });
 
   it("should not compress if net savings are too small", () => {
-    // Length = 850. KEEP_HEAD(400) + KEEP_TAIL(400) = 800.
-    // rawRemoved = 50. Overhead marker is > 50 chars.
-    // netRemoved will be negative or below MIN_SAVING(200).
     const output = "error: " + ".".repeat(843);
     const items = [{ type: "shell_call_output", output }];
     const result = compressHistory(items);
-    
+
     expect(result.compressions).toBe(0);
     expect(result.charsRemoved).toBe(0);
   });
@@ -177,12 +343,12 @@ describe("compressor", () => {
     const output = "error: " + ".".repeat(2000);
     const items = [{ type: "shell_call_output", output }];
     const result = compressHistory(items);
-    
-    const compressedOutput = (result.items[0] as any).output;
-    const expectedRawRemoved = output.length - 800; // head(400) + tail(400)
+
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    const expectedRawRemoved = output.length - 800;
     const marker = `\n… [Signal Recycler: compressed ${expectedRawRemoved} chars of noise] …\n`;
     const expectedNetRemoved = expectedRawRemoved - marker.length;
-    
+
     expect(result.charsRemoved).toBe(expectedNetRemoved);
     expect(compressedOutput.length).toBe(output.length - expectedNetRemoved);
   });
