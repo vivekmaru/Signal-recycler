@@ -100,7 +100,12 @@ function tryCompressTypeScriptDiagnostics(output: string): { output: string; cha
 }
 
 function isTypeScriptDiagnosticLine(line: string): boolean {
-  return /^.+\(\d+,\d+\): (?:error|warning) TS\d+: .+$/.test(line)
+  const plainLine = stripAnsi(line)
+  return (
+    /^.+\(\d+,\d+\): (?:error|warning) TS\d+: .+$/.test(plainLine) ||
+    /^.+:\d+:\d+\s+-\s+(?:error|warning) TS\d+: .+$/.test(plainLine) ||
+    /^(?:error|warning) TS\d+: .+$/.test(plainLine)
+  )
 }
 
 function isTypeScriptContinuationLine(line: string): boolean {
@@ -111,7 +116,8 @@ function isTypeScriptContinuationLine(line: string): boolean {
 }
 
 function isTypeScriptSummaryLine(line: string): boolean {
-  return /^Found \d+ errors?(?: in \d+ files?)?\.$/.test(line)
+  const plainLine = stripAnsi(line)
+  return /^Found \d+ errors?(?: in (?:\d+ files?|the same file, starting at: .+))?\.?$/.test(plainLine)
 }
 
 function tryCompressItem(item: unknown): { item: unknown; charsRemoved: number } | null {
@@ -188,4 +194,8 @@ export function compressRequestBody(body: unknown): { body: unknown; result: Com
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function stripAnsi(text: string): string {
+  return text.replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, "")
 }

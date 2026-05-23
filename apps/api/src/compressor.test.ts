@@ -105,6 +105,36 @@ describe("compressor", () => {
     expect(compressedOutput).not.toContain("|                        ~~~~~~~~~~~");
   });
 
+  it("preserves locationless and pretty-mode TypeScript diagnostics", () => {
+    const red = "\u001B[31m";
+    const clear = "\u001B[39m";
+    const repeatedContext = [
+      "src/index.ts:2:7",
+      "  1 | import { missing } from './missing';",
+      "  2 | const value: string = 42;",
+      "    |       ~~~~~",
+      "  3 | console.log(value);",
+      ""
+    ].join("\n");
+    const output = [
+      `${red}src/index.ts:2:7 - error TS2322: Type 'number' is not assignable to type 'string'.${clear}`,
+      repeatedContext.repeat(120),
+      "error TS18003: No inputs were found in config file 'tsconfig.json'.",
+      repeatedContext.repeat(120),
+      "Found 2 errors in the same file, starting at: src/index.ts:2"
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(1);
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).toContain("src/index.ts:2:7 - error TS2322");
+    expect(compressedOutput).toContain("error TS18003: No inputs were found in config file");
+    expect(compressedOutput).toContain("Found 2 errors in the same file, starting at: src/index.ts:2");
+    expect(compressedOutput).not.toContain("const value: string = 42;");
+    expect(compressedOutput).not.toContain("|       ~~~~~");
+  });
+
   it("should not compress '0 errors' output", () => {
     const output = "Successfully finished build. Found 0 errors and 0 failures." + ".".repeat(2000);
     const items = [{ type: "shell_call_output", output }];
