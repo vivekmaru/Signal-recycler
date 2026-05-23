@@ -13,25 +13,27 @@ The implementation keeps the existing clean detached Git worktree path, then add
   - Applies tracked dirty source changes to the detached compare worktree with `git diff --binary HEAD --` plus `git apply`.
   - Copies non-ignored untracked files into each compare worktree with parent directory creation and path-boundary checks.
   - Leaves ignored-only baselines on the existing original-workdir fallback path.
-  - Preserves dirty-submodule fallback rather than trying to snapshot nested repositories in this slice.
+  - Preserves dirty-submodule and submodule-gitlink fallback rather than trying to snapshot nested repositories in this slice.
+  - Ignores malformed `.gitmodules` paths that resolve outside the source repo while checking whether submodule worktrees are dirty.
 
 - `apps/api/src/server.test.ts`
   - Adds a regression test for dirty tracked files, dirty untracked files, and ignored cache output in the source workdir.
   - Verifies both compare legs receive separate isolated workdirs, see the dirty tracked/untracked baseline, omit ignored files, capture file-change artifacts, and leave the source status unchanged.
-  - Keeps neighboring clean-worktree, ignored-only, and dirty-submodule compare tests in place.
+  - Keeps neighboring clean-worktree, ignored-only, dirty-submodule, submodule-gitlink, and malformed-`.gitmodules` compare tests in place.
 
 ## Reviewer Focus Areas
 
 - Confirm the overlay captures only the source changes Git can safely describe: tracked `HEAD` diff plus non-ignored untracked files.
 - Confirm ignored folders are not copied when a dirty overlay is available.
 - Confirm ignored-only workdirs still fall back explicitly, preserving the previous conservative behavior for required ignored files like local `.env` fixtures.
-- Confirm dirty submodules still fall back instead of being silently represented by an incomplete parent-repo patch.
+- Confirm dirty submodules and submodule gitlink changes still fall back instead of being silently represented by an incomplete parent-repo patch.
+- Confirm `.gitmodules` paths outside the source repo are ignored before probing submodule status.
 - Confirm compare audit events expose the selected strategy so reviewers can distinguish `git_worktree`, `git_worktree_overlay`, and `original_workdir`.
 - Confirm temporary worktree cleanup remains best effort and the source workdir remains untouched.
 
 ## Known Non-Blockers And Expected Warnings
 
-- Dirty submodule worktrees are still not snapshotted. They continue to use explicit original-workdir fallback because nested repository overlays need a separate design.
+- Dirty submodule worktrees and submodule gitlink changes are still not snapshotted. They continue to use explicit original-workdir fallback because nested repository overlays need a separate design.
 - Ignored-only baselines still fall back to the original workdir. The new overlay intentionally avoids copying ignored dependency/build folders, so this branch does not infer which ignored files are required runtime inputs.
 - Overlay snapshots are temporary and are removed after the compare leg finishes; durable file-change artifacts remain the audit surface.
 - Compare remains latest-prompt, single-turn compare/replay behavior.
@@ -44,7 +46,13 @@ The implementation keeps the existing clean detached Git worktree path, then add
 - `pnpm --filter @signal-recycler/api exec vitest run src/server.test.ts -t "dirty tracked|ignored baseline|submodules have local changes|returns durable file-change artifacts"`
   - Passed after implementation: 4 tests passed, 83 skipped.
 - `pnpm --filter @signal-recycler/api exec vitest run src/server.test.ts src/services/fileChangeArtifacts.test.ts`
-  - Passed: 2 test files, 98 tests.
+  - Passed initially: 2 test files, 98 tests.
+- `pnpm --filter @signal-recycler/api exec vitest run src/server.test.ts -t "submodule gitlinks|unsafe .gitmodules"`
+  - Failed before review follow-up: submodule gitlink changes used overlay mode, and unsafe `.gitmodules` paths could force fallback from external repo state.
+- `pnpm --filter @signal-recycler/api exec vitest run src/server.test.ts -t "submodules have local changes|submodule gitlinks|unsafe .gitmodules"`
+  - Passed after review follow-up: 3 tests passed, 86 skipped.
+- `pnpm --filter @signal-recycler/api exec vitest run src/server.test.ts src/services/fileChangeArtifacts.test.ts`
+  - Passed after review follow-up: 2 test files, 100 tests.
 - `pnpm --filter @signal-recycler/api type-check`
   - Passed.
 - `pnpm type-check`

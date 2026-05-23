@@ -522,6 +522,12 @@ async function createCompareWorkdir(input: {
         "Source working directory has dirty submodules with local changes, so compare isolation was skipped to preserve the live baseline."
       );
     }
+    if (hasLocalChanges && (await hasSubmoduleGitlinkChanges(sourceRoot))) {
+      return fallbackCompareWorkdir(
+        sourceWorkingDirectory,
+        "Source working directory has submodule commit changes, so compare isolation was skipped to preserve the live baseline."
+      );
+    }
     const ignoredStatus = await gitRawOutput(sourceRoot, [
       "status",
       "--porcelain=v1",
@@ -630,7 +636,9 @@ async function hasDirtySubmodules(sourceRoot: string): Promise<boolean> {
 
   for (const submodulePathKey of submodulePathKeys) {
     const submodulePath = await gitOutput(sourceRoot, ["config", "--file", ".gitmodules", "--get", submodulePathKey]);
-    const status = await gitRawOutput(path.join(sourceRoot, submodulePath), [
+    const submoduleRoot = path.resolve(sourceRoot, submodulePath);
+    if (!isPathInside(sourceRoot, submoduleRoot)) continue;
+    const status = await gitRawOutput(submoduleRoot, [
       "status",
       "--porcelain=v1",
       "-z",
@@ -640,6 +648,15 @@ async function hasDirtySubmodules(sourceRoot: string): Promise<boolean> {
     if (status.length > 0) return true;
   }
   return false;
+}
+
+async function hasSubmoduleGitlinkChanges(sourceRoot: string): Promise<boolean> {
+  const rawDiff = await gitRawOutput(sourceRoot, ["diff", "--raw", "-z", "--ignore-submodules=none", "HEAD", "--"]);
+  return splitNullOutput(rawDiff).some((entry) => {
+    if (!entry.startsWith(":")) return false;
+    const [oldMode, newMode] = entry.slice(1).split(" ", 2);
+    return oldMode === "160000" || newMode === "160000";
+  });
 }
 
 function splitNullOutput(output: string): string[] {

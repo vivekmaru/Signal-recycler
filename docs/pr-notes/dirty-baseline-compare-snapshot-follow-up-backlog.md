@@ -10,11 +10,11 @@ Concrete next action: if compare users need ignored runtime files such as `.env`
 
 ## P1: Design Dirty Submodule Snapshot Support
 
-Residual risk: dirty submodules still force original-workdir fallback because parent-repo patches do not represent nested repository working trees.
+Residual risk: dirty submodules and local submodule gitlink changes still force original-workdir fallback because parent-repo patches do not safely represent nested repository working trees or local submodule commit pointer changes.
 
 Beads: `idea-1-fx9`
 
-Concrete next action: design a recursive submodule overlay that snapshots each dirty submodule into the matching compare worktree path, including cleanup and clear failure events.
+Concrete next action: design a recursive submodule overlay that snapshots each dirty submodule or local submodule commit pointer into the matching compare worktree path, including cleanup and clear failure events.
 
 ## P2: Add Focused Unit Tests Around Compare Workdir Preparation
 
