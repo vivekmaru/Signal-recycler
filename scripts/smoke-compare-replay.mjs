@@ -10,6 +10,7 @@ const tempDir = await mkdtemp(join(tmpdir(), "signal-recycler-compare-replay-"))
 const dbPath = join(tempDir, "signal-recycler-smoke.sqlite");
 const processes = [];
 const consoleMessages = [];
+const ansiEscapePattern = /\x1B\[[0-?]*[ -/]*[@-~]/g;
 
 try {
   const api = startProcess("pnpm", ["--filter", "@signal-recycler/api", "exec", "tsx", "src/server.ts"], {
@@ -184,10 +185,14 @@ function startProcess(command, args, env) {
 
 async function waitForProcessUrl(child, pattern) {
   return waitFor(() => {
-    const match = child.output.match(pattern);
+    const match = stripAnsi(child.output).match(pattern);
     if (!match?.[1]) throw new Error("Waiting for process URL.");
     return match[1].replace(/\/$/, "");
   });
+}
+
+function stripAnsi(value) {
+  return value.replace(ansiEscapePattern, "");
 }
 
 async function stopProcess(child) {

@@ -14,6 +14,9 @@ The decision is intentionally narrow: run the existing compare/replay browser sm
   - Installs only the Playwright Chromium browser and system dependencies.
   - Runs `pnpm smoke:compare-replay` on pull requests to `main` and through manual dispatch.
 
+- `scripts/smoke-compare-replay.mjs`
+  - Normalizes ANSI escape sequences before parsing child-process URLs so CI color output does not hide the Vite server URL.
+
 - `docs/pr-notes/ci-browser-smoke-matrix-review-guide.md`
   - Records the CI coverage decision, review focus, verification, and out-of-scope items.
 
@@ -26,6 +29,7 @@ The decision is intentionally narrow: run the existing compare/replay browser sm
 - Confirm the workflow installs only what the smoke needs instead of adding a broad browser matrix.
 - Confirm pull-request plus manual-dispatch triggers are enough for this local-first smoke slice.
 - Confirm `node-version: 25` matches the current repo requirement for `node:sqlite`.
+- Confirm smoke-script URL parsing remains limited to CI process-output normalization and does not change the compare/replay assertions.
 
 ## Known Non-Blockers And Expected Warnings
 
@@ -38,7 +42,7 @@ The decision is intentionally narrow: run the existing compare/replay browser sm
 - `pnpm install --frozen-lockfile`
   - Passed. Dependencies installed from the lockfile; pnpm reported the existing ignored `esbuild` build-script warning.
 - `pnpm smoke:compare-replay`
-  - Passed. The smoke started isolated API and Vite servers, clicked Compare, verified the rendered Diff tab result, and replayed into a new session path.
+  - Passed locally after CI-parser hardening. The smoke started isolated API and Vite servers, clicked Compare, verified the rendered Diff tab result, and replayed into a new session path.
 - `ruby -e 'require "yaml"; YAML.load_file(".github/workflows/browser-smoke.yml"); puts "ok"'`
   - Passed.
 - `git diff --check`
@@ -49,4 +53,4 @@ The decision is intentionally narrow: run the existing compare/replay browser sm
 - Multi-browser Playwright matrix coverage.
 - Adding compare/replay smoke to every local `pnpm test` run.
 - Adding a broad repo CI suite for tests, type-check, build, evals, or other smoke commands.
-- Changing the compare/replay smoke script behavior.
+- Changing compare/replay smoke assertions or navigation behavior.
