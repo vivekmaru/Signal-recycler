@@ -31,6 +31,12 @@ type SubmittedPreview = {
   result: ContextRetrievalPreview;
 };
 
+type PreviewSnapshot = {
+  requestId: number;
+  prompt: string;
+  sourceFilterKey: string;
+};
+
 export function ContextIndexView({ selectedChunkId: selectedChunkIdFromRoute = null }: { selectedChunkId?: string | null }) {
   const [status, setStatus] = useState<ContextIndexStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
@@ -148,6 +154,11 @@ export function ContextIndexView({ selectedChunkId: selectedChunkIdFromRoute = n
 
     const requestId = requestIdRef.current + 1;
     const sourceFilterSnapshot = sourceFilterRef.current;
+    const submittedSnapshot = {
+      requestId,
+      prompt: trimmedPrompt,
+      sourceFilterKey: sourceFilterSnapshot
+    };
     requestIdRef.current = requestId;
     setPreviewError(null);
     clearPreview();
@@ -157,21 +168,25 @@ export function ContextIndexView({ selectedChunkId: selectedChunkIdFromRoute = n
       const result = await retrieveContextIndex(
         buildContextRetrievalPreviewRequest(trimmedPrompt, selectedSourceTypes)
       );
-      if (
-        requestIdRef.current === requestId &&
-        promptRef.current.trim() === trimmedPrompt &&
-        sourceFilterRef.current === sourceFilterSnapshot
-      ) {
+      if (isCurrentPreviewSnapshot(submittedSnapshot, currentPreviewSnapshot())) {
         setPreview({ prompt: trimmedPrompt, result });
       }
     } catch (error: unknown) {
-      if (requestIdRef.current === requestId && sourceFilterRef.current === sourceFilterSnapshot) {
+      if (isCurrentPreviewSnapshot(submittedSnapshot, currentPreviewSnapshot())) {
         setPreview(null);
         setPreviewError(errorMessage(error, "Context retrieval preview failed."));
       }
     } finally {
       if (requestIdRef.current === requestId) setPreviewLoading(false);
     }
+  }
+
+  function currentPreviewSnapshot(): PreviewSnapshot {
+    return {
+      requestId: requestIdRef.current,
+      prompt: promptRef.current.trim(),
+      sourceFilterKey: sourceFilterRef.current
+    };
   }
 
   function clearPreview() {
@@ -420,6 +435,14 @@ export function buildContextRetrievalPreviewRequest(
     limit: 5,
     ...(selectedSourceTypes.length > 0 ? { sourceTypes: selectedSourceTypes } : {})
   };
+}
+
+export function isCurrentPreviewSnapshot(submitted: PreviewSnapshot, current: PreviewSnapshot): boolean {
+  return (
+    submitted.requestId === current.requestId &&
+    submitted.prompt === current.prompt &&
+    submitted.sourceFilterKey === current.sourceFilterKey
+  );
 }
 
 function MetricCard({ label, value, tone }: { label: string; value: string; tone: BadgeTone }) {
