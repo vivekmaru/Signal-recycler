@@ -8,7 +8,9 @@ This branch turns historical PR review feedback into reusable agent guidance. It
 
 - `scripts/fetch-pr-review-metadata.mjs`
   - Adds a reproducible GitHub metadata scraper for PRs in `vivekmaru/Signal-recycler`.
-  - Fetches PR metadata, files, issue comments, reviews, review comments, review threads, and commits.
+  - Fetches PR metadata, files, issue comments, review bodies, review comments, review threads, and commits.
+  - Paginates the PR list and all fetched GraphQL connections instead of relying on fixed `first:100` caps.
+  - Retries transient GitHub network failures before failing the scrape.
   - Writes full raw metadata to `.signal-recycler/review-learning/pr-metadata.json`.
   - Writes de-duplicated, non-noise review signals to `docs/research/pr-review-learning/review-signals.json`.
 - `docs/research/pr-review-learning/review-signals.json`
@@ -35,7 +37,7 @@ This branch turns historical PR review feedback into reusable agent guidance. It
 ## Verification Commands And Results
 
 - `node scripts/fetch-pr-review-metadata.mjs`
-  - Passed. Fetched 58 PRs, 172 review threads, and wrote 205 de-duplicated non-noise signals.
+  - Passed. Fetched 59 PRs, 181 review threads, and wrote 317 de-duplicated non-noise signals.
 - `node --check scripts/fetch-pr-review-metadata.mjs`
   - Passed.
 - `node -e 'JSON.parse(require("fs").readFileSync("docs/research/pr-review-learning/review-signals.json", "utf8")); console.log("review-signals json ok")'`

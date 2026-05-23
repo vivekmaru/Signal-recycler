@@ -1,17 +1,17 @@
 # PR Review Learning Analysis
 
-Generated from GitHub PR metadata for `vivekmaru/Signal-recycler` PRs #1 through #58.
+Generated from GitHub PR metadata for `vivekmaru/Signal-recycler` PRs #1 through #59.
 
 Raw metadata was fetched with `scripts/fetch-pr-review-metadata.mjs` into `.signal-recycler/review-learning/pr-metadata.json`. The committed evidence file is the de-duplicated, non-noise signal set at `docs/research/pr-review-learning/review-signals.json`.
 
 ## Evidence Summary
 
-- PRs fetched: 58.
-- Merged PRs in the snapshot: 46.
+- PRs fetched: 59.
+- Merged PRs in the snapshot: 47.
 - Open PRs in the snapshot: 8.
-- Review threads fetched: 172.
-- Non-noise normalized review signals: 205.
-- Actionable review signals appeared on at least 32 PRs.
+- Review threads fetched: 181.
+- Non-noise normalized review signals: 317.
+- Actionable review signals appeared on at least 34 PRs.
 
 The scrape intentionally filters CodeRabbit rate-limit boilerplate, non-default-base skipped-review notices, and bot greeting comments out of the committed signal set. Those are operational noise, not code-quality evidence.
 
