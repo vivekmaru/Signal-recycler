@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -157,6 +157,71 @@ describe("file change artifacts", () => {
     expect(changedLines).not.toContain("other after");
   });
 
+  it("normalizes equivalent relative paths before pre-run status lookup", async () => {
+    const workdir = initRepo();
+    writeFileSync(join(workdir, "note.txt"), "user edit\nshared\n", "utf8");
+    const preRunStatuses = await capturePreRunFileStatuses(workdir);
+    writeFileSync(join(workdir, "note.txt"), "agent edit\nshared\n", "utf8");
+
+    const artifacts = await recordFileChangeArtifactsFromItems({
+      store: { createEvent: vi.fn((event) => event) } as never,
+      sessionId: "session_1",
+      adapter: "mock",
+      workingDirectory: workdir,
+      items: [
+        {
+          id: "patch_1",
+          type: "file_change",
+          status: "completed",
+          changes: [{ path: "./dir/../note.txt", kind: "update" }]
+        }
+      ],
+      preRunStatuses
+    });
+
+    expect(artifacts[0]?.files[0]).toMatchObject({
+      path: "note.txt",
+      captureStatus: "unavailable",
+      preRunStatus: " M",
+      hunks: []
+    });
+  });
+
+  it("records one run-level artifact for repeated file-change items on the same path", async () => {
+    const workdir = initRepo();
+    const preRunStatuses = await capturePreRunFileStatuses(workdir);
+    writeFileSync(join(workdir, "note.txt"), "final\nshared\n", "utf8");
+
+    const artifacts = await recordFileChangeArtifactsFromItems({
+      store: { createEvent: vi.fn((event) => event) } as never,
+      sessionId: "session_1",
+      adapter: "mock",
+      workingDirectory: workdir,
+      items: [
+        {
+          id: "patch_1",
+          type: "file_change",
+          status: "completed",
+          changes: [{ path: "note.txt", kind: "update" }]
+        },
+        {
+          id: "patch_2",
+          type: "file_change",
+          status: "completed",
+          changes: [{ path: "./note.txt", kind: "update" }]
+        }
+      ],
+      preRunStatuses
+    });
+
+    expect(artifacts).toHaveLength(1);
+    expect(artifacts[0]).toMatchObject({
+      sourceItemId: null,
+      summary: { filesChanged: 1 },
+      files: [expect.objectContaining({ path: "note.txt", captureStatus: "captured" })]
+    });
+  });
+
   it("keeps path-only artifacts when hunk capture is unavailable", async () => {
     const createEvent = vi.fn((event) => event);
 
@@ -212,6 +277,38 @@ describe("file change artifacts", () => {
       preRunStatus: null,
       hunks: []
     });
+  });
+
+  it("does not read symlink targets for synthetic added-file hunks", async () => {
+    const outsideDir = mkdtempSync(join(tmpdir(), "signal-recycler-outside-"));
+    const outsidePath = join(outsideDir, "secret.txt");
+    writeFileSync(outsidePath, "outside secret\n", "utf8");
+    const workdir = initRepo();
+    const preRunStatuses = await capturePreRunFileStatuses(workdir);
+    symlinkSync(outsidePath, join(workdir, "linked-secret.txt"));
+
+    const artifacts = await recordFileChangeArtifactsFromItems({
+      store: { createEvent: vi.fn((event) => event) } as never,
+      sessionId: "session_1",
+      adapter: "mock",
+      workingDirectory: workdir,
+      items: [
+        {
+          id: "patch_1",
+          type: "file_change",
+          status: "completed",
+          changes: [{ path: "linked-secret.txt", kind: "add" }]
+        }
+      ],
+      preRunStatuses
+    });
+
+    expect(artifacts[0]?.files[0]).toMatchObject({
+      path: "linked-secret.txt",
+      captureStatus: "unavailable",
+      hunks: []
+    });
+    expect(JSON.stringify(artifacts)).not.toContain("outside secret");
   });
 
   it("does not present hunks as captured when a path was dirty before the run", async () => {

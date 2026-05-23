@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
@@ -40,6 +40,12 @@ type CaptureInput = {
   preRunStatuses?: PreRunFileStatuses;
 };
 
+type NormalizedChange = {
+  path: string;
+  kind: FileChangeArtifactFile["changeKind"];
+  applyStatus: FileChangeArtifactFile["applyStatus"];
+};
+
 export async function capturePreRunFileStatuses(
   workingDirectory: string | undefined
 ): Promise<PreRunFileStatuses> {
@@ -67,68 +73,84 @@ export async function recordFileChangeArtifactsFromItems(input: CaptureInput): P
   const fileChangeItems = input.items.filter(isFileChangeItem);
   if (fileChangeItems.length === 0) return [];
 
-  const artifacts: FileChangeArtifact[] = [];
-  for (const item of fileChangeItems) {
-    const files = await Promise.all(
-      normalizedChanges(item).map((change) =>
-        fileArtifact({
-          workdir: workingDirectory,
-          path: change.path,
-          changeKind: change.kind,
-          applyStatus: normalizedApplyStatus(item.status),
-          preRunStatus: input.preRunStatuses?.statuses.get(change.path) ?? null,
-          preRunStatusUnavailableReason: input.preRunStatuses?.unavailableReason ?? null
-        })
-      )
-    );
-    if (files.length === 0) continue;
+  const changes = mergedChanges(fileChangeItems);
+  if (changes.length === 0) return [];
 
-    const artifact = fileChangeArtifactSchema.parse({
-      kind: "file_change",
-      schemaVersion: 1,
-      sessionId: input.sessionId,
-      adapter: input.adapter,
-      workdir: workingDirectory,
-      capturedAt: new Date().toISOString(),
-      sourceItemId: typeof item.id === "string" ? item.id : null,
-      files,
-      summary: {
-        filesChanged: files.length,
-        filesWithHunks: files.filter((file) => file.hunks.length > 0).length
-      }
-    });
+  const files = await Promise.all(
+    changes.map((change) =>
+      fileArtifact({
+        workdir: workingDirectory,
+        path: change.path,
+        changeKind: change.kind,
+        applyStatus: change.applyStatus,
+        preRunStatus: input.preRunStatuses?.statuses.get(change.path) ?? null,
+        preRunStatusUnavailableReason: input.preRunStatuses?.unavailableReason ?? null
+      })
+    )
+  );
 
-    input.store.createEvent({
-      sessionId: input.sessionId,
-      category: "file_change_artifact",
-      title: "File changes captured",
-      body: summarizeArtifact(artifact),
-      metadata: { artifact }
-    });
-    artifacts.push(artifact);
-  }
+  const artifact = fileChangeArtifactSchema.parse({
+    kind: "file_change",
+    schemaVersion: 1,
+    sessionId: input.sessionId,
+    adapter: input.adapter,
+    workdir: workingDirectory,
+    capturedAt: new Date().toISOString(),
+    sourceItemId: sourceItemId(fileChangeItems),
+    files,
+    summary: {
+      filesChanged: files.length,
+      filesWithHunks: files.filter((file) => file.hunks.length > 0).length
+    }
+  });
 
-  return artifacts;
+  input.store.createEvent({
+    sessionId: input.sessionId,
+    category: "file_change_artifact",
+    title: "File changes captured",
+    body: summarizeArtifact(artifact),
+    metadata: { artifact }
+  });
+
+  return [artifact];
 }
 
 function isFileChangeItem(item: unknown): item is FileChangeItem {
   return Boolean(item && typeof item === "object" && (item as { type?: unknown }).type === "file_change");
 }
 
-function normalizedChanges(item: FileChangeItem): Array<{ path: string; kind: FileChangeArtifactFile["changeKind"] }> {
+function mergedChanges(items: FileChangeItem[]): NormalizedChange[] {
+  const merged = new Map<string, NormalizedChange>();
+  for (const item of items) {
+    for (const change of normalizedChanges(item)) {
+      const existing = merged.get(change.path);
+      if (!existing) {
+        merged.set(change.path, change);
+        continue;
+      }
+      existing.kind = mergeChangeKind(existing.kind, change.kind);
+      existing.applyStatus = mergeApplyStatus(existing.applyStatus, change.applyStatus);
+    }
+  }
+  return [...merged.values()];
+}
+
+function normalizedChanges(item: FileChangeItem): NormalizedChange[] {
   const changes = Array.isArray(item.changes) ? item.changes : [];
   const seen = new Set<string>();
-  const normalized: Array<{ path: string; kind: FileChangeArtifactFile["changeKind"] }> = [];
+  const normalized: NormalizedChange[] = [];
   for (const change of changes) {
-    if (typeof change.path !== "string" || !isSafeRelativePath(change.path)) continue;
-    if (seen.has(change.path)) continue;
-    seen.add(change.path);
+    if (typeof change.path !== "string") continue;
+    const normalizedPath = normalizeArtifactPath(change.path);
+    if (!normalizedPath || seen.has(normalizedPath)) continue;
+    seen.add(normalizedPath);
     normalized.push({
-      path: change.path,
+      path: normalizedPath,
       kind:
         change.kind === "add" || change.kind === "delete" || change.kind === "update"
           ? change.kind
-          : "unknown"
+          : "unknown",
+      applyStatus: normalizedApplyStatus(item.status)
     });
   }
   return normalized;
@@ -219,6 +241,9 @@ async function fileArtifact(input: {
 async function syntheticAddedFileHunk(workdir: string, relativePath: string): Promise<FileChangeHunk | null> {
   try {
     const filePath = path.join(workdir, relativePath);
+    const fileStat = await lstat(filePath);
+    if (fileStat.isSymbolicLink() || !fileStat.isFile()) return null;
+    if (!(await isPathInsideWorkdir(workdir, filePath))) return null;
     const content = await readFile(filePath, { encoding: "utf8", flag: "r" });
     if (Buffer.byteLength(content, "utf8") > MAX_SYNTHETIC_FILE_BYTES) return null;
     const lines = content.split(/\r?\n/);
@@ -302,10 +327,45 @@ function normalizedApplyStatus(value: unknown): FileChangeArtifactFile["applySta
   return "unknown";
 }
 
-function isSafeRelativePath(value: string): boolean {
-  if (path.isAbsolute(value) || value.includes("\0")) return false;
-  const normalized = path.normalize(value);
-  return normalized !== "." && !normalized.startsWith("..") && !path.isAbsolute(normalized);
+function normalizeArtifactPath(value: string): string | null {
+  if (path.isAbsolute(value) || value.includes("\0")) return null;
+  const normalized = path.posix.normalize(value);
+  if (
+    normalized === "." ||
+    normalized === ".." ||
+    normalized.startsWith("../") ||
+    path.posix.isAbsolute(normalized)
+  ) {
+    return null;
+  }
+  return normalized;
+}
+
+function mergeChangeKind(
+  current: FileChangeArtifactFile["changeKind"],
+  next: FileChangeArtifactFile["changeKind"]
+): FileChangeArtifactFile["changeKind"] {
+  return current === next ? current : "unknown";
+}
+
+function mergeApplyStatus(
+  current: FileChangeArtifactFile["applyStatus"],
+  next: FileChangeArtifactFile["applyStatus"]
+): FileChangeArtifactFile["applyStatus"] {
+  if (current === "failed" || next === "failed") return "failed";
+  if (current === "completed" && next === "completed") return "completed";
+  return "unknown";
+}
+
+function sourceItemId(items: FileChangeItem[]): string | null {
+  if (items.length !== 1) return null;
+  return typeof items[0]?.id === "string" ? items[0].id : null;
+}
+
+async function isPathInsideWorkdir(workdir: string, filePath: string): Promise<boolean> {
+  const [realWorkdir, realFile] = await Promise.all([realpath(workdir), realpath(filePath)]);
+  const relative = path.relative(realWorkdir, realFile);
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
 function summarizeArtifact(artifact: FileChangeArtifact): string {
