@@ -26,6 +26,16 @@ Signal Recycler remains the runtime source of truth for memory. `AGENTS.md` and 
 - Treat memory provenance and project isolation as correctness requirements, not polish.
 - When a review surfaces a residual risk, either fix it in the branch or record it in the follow-up backlog with enough detail to be actionable.
 
+## Phase Boundary Rules
+
+Use the roadmap phase success criteria, not an empty Beads queue, to decide whether a phase is complete.
+
+- Blocks current phase: correctness bug, missing success criterion, broken user path, or misleading product claim.
+- Tracked but does not block phase: edge-case support, better coverage, optional CI breadth, future audit polish, scale/perf improvements, or deferred UX refinement.
+- Future phase: work that belongs to later roadmap arcs such as compressor proof, JIT rehydration, cloud sync, multi-agent support, richer multi-turn semantics, or durable metadata needed only by those later arcs.
+
+When implementation uncovers residual risk, keep creating Beads issues for continuity, but classify them with these rules before treating them as phase-blocking work.
+
 ## Required End-Of-Task Documentation
 
 After every implementation or planning task, update or create:
