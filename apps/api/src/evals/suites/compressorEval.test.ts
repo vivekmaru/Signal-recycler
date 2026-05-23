@@ -1,0 +1,128 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { runCompressorEval } from "./compressorEval.js";
+
+describe("compressor eval", () => {
+  it("loads fixture files and reports phase 6 proof metrics", () => {
+    const fixtureRoot = makeFixtureRoot("signal-recycler-compressor-eval-proof-");
+    writeFixture(fixtureRoot, "vitest-proof.json", {
+      id: "fixture.vitest-proof",
+      title: "Vitest proof fixture",
+      command: "pnpm test",
+      inputType: "shell_call_output",
+      output: [
+        "RUN v4.1.5",
+        ".".repeat(1900),
+        "FAIL src/example.test.ts > keeps the failure",
+        "AssertionError: expected true to be false"
+      ].join("\n"),
+      shouldCompress: true,
+      retainedNeedles: [
+        "FAIL src/example.test.ts > keeps the failure",
+        "AssertionError: expected true to be false"
+      ],
+      minReductionRatio: 0.4,
+      maxLatencyMs: 20
+    });
+
+    const result = runCompressorEval({ fixtureRoot });
+
+    expect(result.status).toBe("pass");
+    expect(result.cases[0]).toMatchObject({
+      id: "compressor.fixture.vitest-proof",
+      status: "pass",
+      details: {
+        command: "pnpm test",
+        retainedNeedles: [
+          "FAIL src/example.test.ts > keeps the failure",
+          "AssertionError: expected true to be false"
+        ],
+        fixturePath: expect.stringContaining("vitest-proof.json")
+      }
+    });
+    expect(result.metrics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "compressor_reduction_ratio_avg",
+          value: expect.any(Number),
+          unit: "ratio"
+        }),
+        expect.objectContaining({
+          name: "compressor_gold_retention_ratio_avg",
+          value: 1,
+          unit: "ratio"
+        }),
+        expect.objectContaining({
+          name: "compressor_p95_latency_ms",
+          value: expect.any(Number),
+          unit: "ms"
+        })
+      ])
+    );
+  });
+
+  it("fails reviewably when a fixture gold line is not retained", () => {
+    const fixtureRoot = makeFixtureRoot("signal-recycler-compressor-eval-loss-");
+    writeFixture(fixtureRoot, "middle-gold-loss.json", {
+      id: "fixture.middle-gold-loss",
+      title: "Middle gold line loss fixture",
+      command: "pnpm test",
+      inputType: "shell_call_output",
+      output: [
+        "RUN v4.1.5",
+        "error: start marker",
+        ".".repeat(1000),
+        "FAIL src/middle.test.ts > this important failure is in the dropped middle",
+        ".".repeat(1000),
+        "AssertionError: tail failure stays visible"
+      ].join("\n"),
+      shouldCompress: true,
+      retainedNeedles: [
+        "FAIL src/middle.test.ts > this important failure is in the dropped middle",
+        "AssertionError: tail failure stays visible"
+      ],
+      minReductionRatio: 0.4,
+      maxLatencyMs: 20
+    });
+
+    const result = runCompressorEval({ fixtureRoot });
+
+    expect(result.status).toBe("fail");
+    expect(result.cases[0]).toMatchObject({
+      id: "compressor.fixture.middle-gold-loss",
+      status: "fail",
+      details: {
+        retainedNeedles: [
+          "FAIL src/middle.test.ts > this important failure is in the dropped middle",
+          "AssertionError: tail failure stays visible"
+        ],
+        missingNeedles: [
+          "FAIL src/middle.test.ts > this important failure is in the dropped middle"
+        ]
+      }
+    });
+  });
+
+  it("keeps the default compressor suite tied to phase 6 thresholds", () => {
+    const result = runCompressorEval();
+
+    expect(result.metrics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "compressor_target_reduction_ratio", value: 0.7 }),
+        expect.objectContaining({ name: "compressor_target_gold_retention_ratio", value: 0.95 }),
+        expect.objectContaining({ name: "compressor_target_p95_latency_ms", value: 20 })
+      ])
+    );
+  });
+});
+
+function makeFixtureRoot(prefix: string): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function writeFixture(root: string, filename: string, fixture: unknown): void {
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, filename), `${JSON.stringify(fixture, null, 2)}\n`, "utf8");
+}

@@ -1,0 +1,21 @@
+{
+  "id": "zero-errors",
+  "title": "Successful zero-error output is not compressed",
+  "command": "pnpm build",
+  "inputType": "shell_call_output",
+  "outputParts": [
+    {
+      "text": "Build complete. Found 0 errors and 0 failures.\n"
+    },
+    {
+      "text": "ordinary build output line\n",
+      "repeat": 90
+    }
+  ],
+  "shouldCompress": false,
+  "retainedNeedles": [
+    "Found 0 errors"
+  ],
+  "minReductionRatio": 0,
+  "maxLatencyMs": 20
+}
