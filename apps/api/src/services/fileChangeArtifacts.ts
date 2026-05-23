@@ -13,7 +13,13 @@ import { type SignalRecyclerStore } from "../store.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_DIFF_BYTES = 120_000;
+const MAX_STATUS_BYTES = 4_000_000;
 const MAX_SYNTHETIC_FILE_BYTES = 80_000;
+
+export type PreRunFileStatuses = {
+  statuses: Map<string, string>;
+  unavailableReason: string | null;
+};
 
 type FileChangeItem = {
   id?: string;
@@ -31,13 +37,15 @@ type CaptureInput = {
   adapter: AgentAdapter;
   workingDirectory: string | undefined;
   items: unknown[];
-  preRunStatuses?: Map<string, string>;
+  preRunStatuses?: PreRunFileStatuses;
 };
 
 export async function capturePreRunFileStatuses(
   workingDirectory: string | undefined
-): Promise<Map<string, string>> {
-  if (!workingDirectory) return new Map();
+): Promise<PreRunFileStatuses> {
+  if (!workingDirectory) {
+    return { statuses: new Map(), unavailableReason: "Working directory was not provided." };
+  }
   try {
     const { stdout } = await execFileAsync("git", [
       "-C",
@@ -46,10 +54,10 @@ export async function capturePreRunFileStatuses(
       "--porcelain=v1",
       "-z",
       "--untracked-files=all"
-    ]);
-    return parsePorcelainStatus(stdout);
-  } catch {
-    return new Map();
+    ], { maxBuffer: MAX_STATUS_BYTES });
+    return { statuses: parsePorcelainStatus(stdout), unavailableReason: null };
+  } catch (error) {
+    return { statuses: new Map(), unavailableReason: (error as Error).message };
   }
 }
 
@@ -68,7 +76,8 @@ export async function recordFileChangeArtifactsFromItems(input: CaptureInput): P
           path: change.path,
           changeKind: change.kind,
           applyStatus: normalizedApplyStatus(item.status),
-          preRunStatus: input.preRunStatuses?.get(change.path) ?? null
+          preRunStatus: input.preRunStatuses?.statuses.get(change.path) ?? null,
+          preRunStatusUnavailableReason: input.preRunStatuses?.unavailableReason ?? null
         })
       )
     );
@@ -131,7 +140,20 @@ async function fileArtifact(input: {
   changeKind: FileChangeArtifactFile["changeKind"];
   applyStatus: FileChangeArtifactFile["applyStatus"];
   preRunStatus: string | null;
+  preRunStatusUnavailableReason: string | null;
 }): Promise<FileChangeArtifactFile> {
+  if (input.preRunStatusUnavailableReason !== null) {
+    return {
+      path: input.path,
+      changeKind: input.changeKind,
+      applyStatus: input.applyStatus,
+      captureStatus: "unavailable",
+      statusMessage: "Pre-run file status was unavailable, so isolated hunk capture was skipped.",
+      preRunStatus: null,
+      hunks: []
+    };
+  }
+
   if (input.preRunStatus !== null) {
     return {
       path: input.path,
@@ -162,6 +184,7 @@ async function fileArtifact(input: {
     const { stdout } = await execFileAsync("git", [
       "-C",
       input.workdir,
+      "--literal-pathspecs",
       "diff",
       "HEAD",
       "--no-color",

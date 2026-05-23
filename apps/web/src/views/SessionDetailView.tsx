@@ -957,7 +957,7 @@ function CompareRunCard({
   label: string;
   sessionId: string;
   finalResponse: string;
-  fileChangeArtifacts: FileChangeArtifact[];
+  fileChangeArtifacts: FileChangeArtifact[] | undefined;
   itemCount: number;
   candidateCount: number;
   tone: BadgeTone;
@@ -982,7 +982,7 @@ function CompareRunCard({
   );
 }
 
-function FileChangeArtifactList({ artifacts }: { artifacts: FileChangeArtifact[] }) {
+function FileChangeArtifactList({ artifacts = [] }: { artifacts: FileChangeArtifact[] | undefined }) {
   const files = artifacts.flatMap((artifact) => artifact.files);
   if (files.length === 0) {
     return (

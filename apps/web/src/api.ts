@@ -33,7 +33,7 @@ export async function fetchConfig(): Promise<ApiConfig> {
 export type RunResult = {
   finalResponse: string;
   items: unknown[];
-  fileChangeArtifacts: FileChangeArtifact[];
+  fileChangeArtifacts?: FileChangeArtifact[];
   candidateRules: PlaybookRule[];
 };
 

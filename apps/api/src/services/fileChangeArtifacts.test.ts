@@ -63,8 +63,9 @@ describe("file change artifacts", () => {
     const workdir = initRepo();
     writeFileSync(join(workdir, "two words.txt"), "before\n", "utf8");
 
-    const statuses = await capturePreRunFileStatuses(workdir);
+    const { statuses, unavailableReason } = await capturePreRunFileStatuses(workdir);
 
+    expect(unavailableReason).toBeNull();
     expect(statuses.get("two words.txt")).toBe("??");
   });
 
@@ -125,6 +126,37 @@ describe("file change artifacts", () => {
     );
   });
 
+  it("diffs adapter-reported paths literally instead of as pathspec patterns", async () => {
+    const workdir = initRepo();
+    writeFileSync(join(workdir, "*.txt"), "glob before\n", "utf8");
+    writeFileSync(join(workdir, "other.txt"), "other before\n", "utf8");
+    git(workdir, ["--literal-pathspecs", "add", "--", "*.txt", "other.txt"]);
+    git(workdir, ["commit", "-m", "add literal glob files"]);
+    const preRunStatuses = await capturePreRunFileStatuses(workdir);
+    writeFileSync(join(workdir, "*.txt"), "glob after\n", "utf8");
+    writeFileSync(join(workdir, "other.txt"), "other after\n", "utf8");
+
+    const artifacts = await recordFileChangeArtifactsFromItems({
+      store: { createEvent: vi.fn((event) => event) } as never,
+      sessionId: "session_1",
+      adapter: "mock",
+      workingDirectory: workdir,
+      items: [
+        {
+          id: "patch_1",
+          type: "file_change",
+          status: "completed",
+          changes: [{ path: "*.txt", kind: "update" }]
+        }
+      ],
+      preRunStatuses
+    });
+
+    const changedLines = artifacts[0]?.files[0]?.hunks.flatMap((hunk) => hunk.lines.map((line) => line.content));
+    expect(changedLines).toEqual(expect.arrayContaining(["glob before", "glob after"]));
+    expect(changedLines).not.toContain("other after");
+  });
+
   it("keeps path-only artifacts when hunk capture is unavailable", async () => {
     const createEvent = vi.fn((event) => event);
 
@@ -148,6 +180,38 @@ describe("file change artifacts", () => {
       hunks: []
     });
     expect(createEvent).toHaveBeenCalledOnce();
+  });
+
+  it("does not synthesize added-file hunks when pre-run status is unavailable", async () => {
+    const workdir = mkdtempSync(join(tmpdir(), "signal-recycler-not-git-"));
+    writeFileSync(join(workdir, "new file.txt"), "new content\n", "utf8");
+    const preRunStatuses = await capturePreRunFileStatuses(workdir);
+
+    const artifacts = await recordFileChangeArtifactsFromItems({
+      store: { createEvent: vi.fn((event) => event) } as never,
+      sessionId: "session_1",
+      adapter: "mock",
+      workingDirectory: workdir,
+      items: [
+        {
+          id: "patch_1",
+          type: "file_change",
+          status: "completed",
+          changes: [{ path: "new file.txt", kind: "add" }]
+        }
+      ],
+      preRunStatuses
+    });
+
+    expect(preRunStatuses.unavailableReason).toBeTruthy();
+    expect(artifacts[0]?.files[0]).toMatchObject({
+      path: "new file.txt",
+      changeKind: "add",
+      captureStatus: "unavailable",
+      statusMessage: "Pre-run file status was unavailable, so isolated hunk capture was skipped.",
+      preRunStatus: null,
+      hunks: []
+    });
   });
 
   it("does not present hunks as captured when a path was dirty before the run", async () => {
