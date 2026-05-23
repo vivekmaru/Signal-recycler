@@ -66,7 +66,8 @@ export const eventCategorySchema = z.enum([
   "memory_injection",
   "memory_retrieval",
   "context_retrieval",
-  "context_injection"
+  "context_injection",
+  "file_change_artifact"
 ]);
 export type EventCategory = z.infer<typeof eventCategorySchema>;
 
@@ -244,6 +245,51 @@ export const contextRetrievalResultSchema = z.object({
   })
 });
 export type ContextRetrievalResult = z.infer<typeof contextRetrievalResultSchema>;
+
+export const fileChangeLineSchema = z.object({
+  kind: z.enum(["context", "add", "delete"]),
+  content: z.string(),
+  oldLine: z.number().int().positive().nullable(),
+  newLine: z.number().int().positive().nullable()
+});
+export type FileChangeLine = z.infer<typeof fileChangeLineSchema>;
+
+export const fileChangeHunkSchema = z.object({
+  oldStart: z.number().int().nonnegative(),
+  oldLines: z.number().int().nonnegative(),
+  newStart: z.number().int().nonnegative(),
+  newLines: z.number().int().nonnegative(),
+  heading: z.string().nullable(),
+  lines: z.array(fileChangeLineSchema)
+});
+export type FileChangeHunk = z.infer<typeof fileChangeHunkSchema>;
+
+export const fileChangeArtifactFileSchema = z.object({
+  path: z.string().min(1),
+  changeKind: z.enum(["add", "delete", "update", "unknown"]),
+  applyStatus: z.enum(["completed", "failed", "unknown"]),
+  captureStatus: z.enum(["captured", "unavailable"]),
+  statusMessage: z.string().optional(),
+  preRunStatus: z.string().nullable(),
+  hunks: z.array(fileChangeHunkSchema)
+});
+export type FileChangeArtifactFile = z.infer<typeof fileChangeArtifactFileSchema>;
+
+export const fileChangeArtifactSchema = z.object({
+  kind: z.literal("file_change"),
+  schemaVersion: z.literal(1),
+  sessionId: z.string().min(1),
+  adapter: agentAdapterSchema,
+  workdir: z.string().min(1),
+  capturedAt: z.string(),
+  sourceItemId: z.string().nullable(),
+  files: z.array(fileChangeArtifactFileSchema),
+  summary: z.object({
+    filesChanged: z.number().int().nonnegative(),
+    filesWithHunks: z.number().int().nonnegative()
+  })
+});
+export type FileChangeArtifact = z.infer<typeof fileChangeArtifactSchema>;
 
 export const evalStatusSchema = z.enum(["pass", "fail", "warn", "skip"]);
 export type EvalStatus = z.infer<typeof evalStatusSchema>;

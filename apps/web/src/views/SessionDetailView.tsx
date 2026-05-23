@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GitCompare, OctagonX, RotateCcw, Search } from "lucide-react";
-import type { AgentAdapter, MemoryRecord, SessionRecord, TimelineEvent } from "@signal-recycler/shared";
+import type {
+  AgentAdapter,
+  FileChangeArtifact,
+  FileChangeArtifactFile,
+  FileChangeLine,
+  MemoryRecord,
+  SessionRecord,
+  TimelineEvent
+} from "@signal-recycler/shared";
 import type { MemoryAuditResult, MemoryRetrievalPreview, SessionCompareResult, SessionReplayResult } from "../api";
 import { fetchMemoryAudit, previewMemoryRetrieval } from "../api";
 import { Badge, type BadgeTone } from "../components/Badge";
@@ -916,6 +924,7 @@ function CompareResultPanel({ result }: { result: SessionCompareResult }) {
       <div className="grid gap-4 xl:grid-cols-2">
         <CompareRunCard
           candidateCount={result.withMemory.result.candidateRules.length}
+          fileChangeArtifacts={result.withMemory.result.fileChangeArtifacts}
           finalResponse={result.withMemory.result.finalResponse}
           itemCount={result.summary.withMemoryItems}
           label="With memory"
@@ -924,6 +933,7 @@ function CompareResultPanel({ result }: { result: SessionCompareResult }) {
         />
         <CompareRunCard
           candidateCount={result.withoutMemory.result.candidateRules.length}
+          fileChangeArtifacts={result.withoutMemory.result.fileChangeArtifacts}
           finalResponse={result.withoutMemory.result.finalResponse}
           itemCount={result.summary.withoutMemoryItems}
           label="Without memory"
@@ -939,6 +949,7 @@ function CompareRunCard({
   label,
   sessionId,
   finalResponse,
+  fileChangeArtifacts,
   itemCount,
   candidateCount,
   tone
@@ -946,6 +957,7 @@ function CompareRunCard({
   label: string;
   sessionId: string;
   finalResponse: string;
+  fileChangeArtifacts: FileChangeArtifact[] | undefined;
   itemCount: number;
   candidateCount: number;
   tone: BadgeTone;
@@ -965,7 +977,85 @@ function CompareRunCard({
       <p className="mt-3 whitespace-pre-wrap break-words leading-6 text-stone-700">
         {finalResponse || "No final response recorded."}
       </p>
+      <FileChangeArtifactList artifacts={fileChangeArtifacts} />
     </article>
+  );
+}
+
+function FileChangeArtifactList({ artifacts = [] }: { artifacts: FileChangeArtifact[] | undefined }) {
+  const files = artifacts.flatMap((artifact) => artifact.files);
+  if (files.length === 0) {
+    return (
+      <div className="mt-4 rounded-md border border-dashed border-stone-300 bg-stone-50 p-3 text-xs text-stone-500">
+        No durable file-change artifacts recorded for this run.
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-4 space-y-3">
+      <div className="flex flex-wrap gap-2">
+        <Badge tone="blue">{files.length} changed files</Badge>
+        <Badge>{files.reduce((sum, file) => sum + file.hunks.length, 0)} hunks</Badge>
+      </div>
+      {files.map((file, index) => (
+        <FileChangeCard key={`${file.path}-${index}`} file={file} />
+      ))}
+    </div>
+  );
+}
+
+function FileChangeCard({ file }: { file: FileChangeArtifactFile }) {
+  return (
+    <div className="overflow-hidden rounded-md border border-stone-200 bg-stone-50">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-white px-3 py-2">
+        <div className="min-w-0">
+          <div className="truncate font-mono text-xs font-semibold text-stone-800">{file.path}</div>
+          {file.statusMessage ? <div className="mt-1 text-xs text-stone-500">{file.statusMessage}</div> : null}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Badge tone={file.captureStatus === "captured" ? "green" : "amber"}>{file.captureStatus}</Badge>
+          <Badge>{file.changeKind}</Badge>
+        </div>
+      </div>
+      {file.hunks.length === 0 ? (
+        <div className="px-3 py-3 text-xs text-stone-500">No hunk data available.</div>
+      ) : (
+        <div className="max-h-96 overflow-auto">
+          {file.hunks.map((hunk, index) => (
+            <div key={index} className="border-b border-stone-200 last:border-b-0">
+              <div className="bg-stone-100 px-3 py-1 font-mono text-[11px] text-stone-500">
+                @@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@
+                {hunk.heading ? ` ${hunk.heading}` : ""}
+              </div>
+              <div className="font-mono text-[11px] leading-5">
+                {hunk.lines.map((line, lineIndex) => (
+                  <DiffLine key={lineIndex} line={line} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DiffLine({ line }: { line: FileChangeLine }) {
+  const prefix = line.kind === "add" ? "+" : line.kind === "delete" ? "-" : " ";
+  const tone =
+    line.kind === "add"
+      ? "bg-emerald-50 text-emerald-900"
+      : line.kind === "delete"
+        ? "bg-rose-50 text-rose-900"
+        : "bg-white text-stone-700";
+  return (
+    <div className={`grid grid-cols-[3.5rem_3.5rem_1rem_minmax(0,1fr)] gap-2 px-3 ${tone}`}>
+      <span className="select-none text-right text-stone-400">{line.oldLine ?? ""}</span>
+      <span className="select-none text-right text-stone-400">{line.newLine ?? ""}</span>
+      <span className="select-none">{prefix}</span>
+      <span className="whitespace-pre-wrap break-words">{line.content || " "}</span>
+    </div>
   );
 }
 

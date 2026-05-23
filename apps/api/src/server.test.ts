@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { chmodSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1875,6 +1876,99 @@ describe("api", () => {
       memoryIds: [rule.id]
     });
     expect(withoutMemoryEvents.some((event) => event.category === "memory_retrieval")).toBe(false);
+  });
+
+  it("returns durable file-change artifacts for compare child sessions", async () => {
+    const workingDirectory = mkdtempSync(join(tmpdir(), "signal-recycler-compare-artifacts-"));
+    execFileSync("git", ["-C", workingDirectory, "init"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "config", "user.email", "test@example.com"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "config", "user.name", "Signal Recycler Test"], { stdio: "ignore" });
+    writeFileSync(join(workingDirectory, "answer.txt"), "baseline\n", "utf8");
+    execFileSync("git", ["-C", workingDirectory, "add", "answer.txt"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "commit", "-m", "initial"], { stdio: "ignore" });
+    const store = createStore(":memory:");
+    store.approveRule(
+      store.createRuleCandidate({
+        projectId: TEST_APP_OPTIONS.projectId,
+        category: "package-manager",
+        rule: "Use pnpm for package scripts.",
+        reason: "The workspace uses pnpm."
+      }).id
+    );
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      workingDirectory,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {
+          mock: {
+            id: "mock",
+            run: async (input) => {
+              const content = input.prompt.includes("Use pnpm for package scripts.")
+                ? "with memory\n"
+                : "without memory\n";
+              writeFileSync(join(workingDirectory, "answer.txt"), content, "utf8");
+              return {
+                finalResponse: content.trim(),
+                items: [
+                  {
+                    id: `patch_${content.trim().replaceAll(" ", "_")}`,
+                    type: "file_change",
+                    status: "completed",
+                    changes: [{ path: "answer.txt", kind: "update" }]
+                  }
+                ]
+              };
+            }
+          }
+        }
+      })
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: { title: "Original" } });
+    const id = session.json().id;
+    store.createEvent({
+      sessionId: id,
+      category: "codex_event",
+      title: "User prompt",
+      body: "Please run package manager validation with pnpm.",
+      metadata: { phase: "input", adapter: "mock" }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(200);
+    expect(compare.json().withMemory.result.fileChangeArtifacts[0]).toMatchObject({
+      kind: "file_change",
+      adapter: "mock",
+      files: [
+        {
+          path: "answer.txt",
+          changeKind: "update",
+          applyStatus: "completed",
+          captureStatus: "captured"
+        }
+      ]
+    });
+    expect(compare.json().withMemory.result.fileChangeArtifacts[0].files[0].hunks[0].lines).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: "add", content: "with memory" })])
+    );
+    expect(compare.json().withoutMemory.result.fileChangeArtifacts[0].files[0]).toMatchObject({
+      path: "answer.txt",
+      captureStatus: "unavailable",
+      statusMessage: "Pre-existing changes prevented isolated hunk capture for this path.",
+      hunks: []
+    });
+    const childEvents = [
+      ...store.listEvents(compare.json().withMemory.session.id),
+      ...store.listEvents(compare.json().withoutMemory.session.id)
+    ];
+    expect(childEvents.filter((event) => event.category === "file_change_artifact")).toHaveLength(2);
   });
 
   it("does not let compare legs create or approve project memory", async () => {

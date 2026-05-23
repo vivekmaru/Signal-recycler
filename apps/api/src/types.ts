@@ -1,4 +1,4 @@
-import { type AgentAdapter as AgentAdapterId } from "@signal-recycler/shared";
+import { type AgentAdapter as AgentAdapterId, type FileChangeArtifact } from "@signal-recycler/shared";
 
 export type AgentRunInput = {
   sessionId: string;
@@ -9,6 +9,7 @@ export type AgentRunInput = {
 export type AgentRunResult = {
   finalResponse: string;
   items: unknown[];
+  fileChangeArtifacts?: FileChangeArtifact[];
 };
 
 export type AgentAdapter = {

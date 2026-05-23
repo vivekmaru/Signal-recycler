@@ -5,6 +5,7 @@ import type {
   ContextRetrievalRequest,
   ContextRetrievalResult,
   EvalReportSummary,
+  FileChangeArtifact,
   MemoryRecord,
   MemoryRetrievalResult,
   MemoryUsage,
@@ -32,6 +33,7 @@ export async function fetchConfig(): Promise<ApiConfig> {
 export type RunResult = {
   finalResponse: string;
   items: unknown[];
+  fileChangeArtifacts?: FileChangeArtifact[];
   candidateRules: PlaybookRule[];
 };
 

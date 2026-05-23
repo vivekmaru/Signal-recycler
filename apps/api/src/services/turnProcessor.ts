@@ -10,6 +10,7 @@ import { buildContextEnvelope } from "./contextEnvelope.js";
 import { type AgentAdapterRegistry } from "./agentAdapters.js";
 import { createMockAdapter } from "./mockAdapter.js";
 import { type ContextIndexStore } from "./contextIndexStore.js";
+import { capturePreRunFileStatuses, recordFileChangeArtifactsFromItems } from "./fileChangeArtifacts.js";
 
 export type ProcessTurnInput = {
   store: SignalRecyclerStore;
@@ -30,8 +31,13 @@ export type ProcessTurnInput = {
 export async function processTurn(input: ProcessTurnInput): Promise<{
   finalResponse: string;
   items: unknown[];
+  fileChangeArtifacts: NonNullable<AgentRunResult["fileChangeArtifacts"]>;
   candidateRules: ReturnType<SignalRecyclerStore["listRules"]>;
 }> {
+  const shouldCaptureFileArtifacts = shouldCaptureFileChangeArtifacts(input);
+  const preRunStatuses = shouldCaptureFileArtifacts
+    ? await capturePreRunFileStatuses(input.workingDirectory)
+    : undefined;
   const turn = await runTurn(input);
 
   const codexEvent = input.store.createEvent({
@@ -41,9 +47,19 @@ export async function processTurn(input: ProcessTurnInput): Promise<{
     body: turn.finalResponse,
     metadata: { items: turn.items.length }
   });
+  const fileChangeArtifacts = shouldCaptureFileArtifacts && isOwnedSessionAdapter(turn.adapter)
+    ? await recordFileChangeArtifactsFromItems({
+        store: input.store,
+        sessionId: input.sessionId,
+        adapter: turn.adapter,
+        workingDirectory: input.workingDirectory,
+        items: turn.items,
+        ...(preRunStatuses ? { preRunStatuses } : {})
+      })
+    : [];
 
   if (input.learningMode === "disabled") {
-    return { finalResponse: turn.finalResponse, items: turn.items, candidateRules: [] };
+    return { finalResponse: turn.finalResponse, items: turn.items, fileChangeArtifacts, candidateRules: [] };
   }
 
   const classification = await classifyTurn({
@@ -110,25 +126,29 @@ export async function processTurn(input: ProcessTurnInput): Promise<{
     return rule;
   });
 
-  return { finalResponse: turn.finalResponse, items: turn.items, candidateRules };
+  return { finalResponse: turn.finalResponse, items: turn.items, fileChangeArtifacts, candidateRules };
 }
 
 async function runTurn(
   input: ProcessTurnInput
-): Promise<AgentRunResult> {
+): Promise<AgentRunResult & { adapter: Exclude<AgentAdapterId, "default"> }> {
   if (input.agentAdapterRegistry) {
-    return runAgentAdapter(input, input.agentAdapterRegistry.resolve(input.adapter ?? "default"));
+    const adapter = input.agentAdapterRegistry.resolve(input.adapter ?? "default");
+    return runAgentAdapter(input, adapter);
   }
 
   switch (input.adapter) {
     case undefined:
     case "default":
     case "codex_sdk":
-      return input.codexRunner.run({
-        sessionId: input.sessionId,
-        prompt: input.prompt,
-        ...(input.workingDirectory ? { workingDirectory: input.workingDirectory } : {})
-      });
+      return {
+        ...(await input.codexRunner.run({
+          sessionId: input.sessionId,
+          prompt: input.prompt,
+          ...(input.workingDirectory ? { workingDirectory: input.workingDirectory } : {})
+        })),
+        adapter: "codex_sdk"
+      };
     case "mock":
       return runAgentAdapter(input, createMockAdapter());
     case "codex_cli":
@@ -142,7 +162,7 @@ async function runTurn(
 async function runAgentAdapter(
   input: ProcessTurnInput,
   adapter: AgentAdapter
-): Promise<AgentRunResult> {
+): Promise<AgentRunResult & { adapter: Exclude<AgentAdapterId, "default"> }> {
   const usesMemoryEnvelope = input.memoryMode !== "without_memory" && shouldBuildContextEnvelope(adapter);
   const contextIndexStore = usesMemoryEnvelope
     ? input.contextIndexStore ?? input.getContextIndexStore?.() ?? null
@@ -160,15 +180,30 @@ async function runAgentAdapter(
       }).prompt
     : input.prompt;
 
-  return adapter.run({
-    sessionId: input.sessionId,
-    prompt,
-    ...(input.workingDirectory ? { workingDirectory: input.workingDirectory } : {})
-  });
+  return {
+    ...(await adapter.run({
+      sessionId: input.sessionId,
+      prompt,
+      ...(input.workingDirectory ? { workingDirectory: input.workingDirectory } : {})
+    })),
+    adapter: adapter.id
+  };
 }
 
 function shouldBuildContextEnvelope(adapter: AgentAdapter): boolean {
   return adapter.id === "mock" || adapter.id === "codex_cli";
+}
+
+function isOwnedSessionAdapter(adapter: Exclude<AgentAdapterId, "default">): boolean {
+  return adapter === "mock" || adapter === "codex_cli";
+}
+
+function shouldCaptureFileChangeArtifacts(input: ProcessTurnInput): boolean {
+  if (input.agentAdapterRegistry) {
+    return isOwnedSessionAdapter(input.agentAdapterRegistry.resolve(input.adapter ?? "default").id);
+  }
+
+  return input.adapter === "mock" || input.adapter === "codex_cli";
 }
 
 function readSourceContextEnvelopeConfig(): {
