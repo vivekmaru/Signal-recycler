@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { chmodSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1935,6 +1935,7 @@ describe("api", () => {
     execFileSync("git", ["-C", workingDirectory, "add", "answer.txt"], { stdio: "ignore" });
     execFileSync("git", ["-C", workingDirectory, "commit", "-m", "initial"], { stdio: "ignore" });
     const store = createStore(":memory:");
+    const adapterWorkdirs: string[] = [];
     store.approveRule(
       store.createRuleCandidate({
         projectId: TEST_APP_OPTIONS.projectId,
@@ -1958,10 +1959,12 @@ describe("api", () => {
           mock: {
             id: "mock",
             run: async (input) => {
+              if (!input.workingDirectory) throw new Error("Expected compare leg working directory");
+              adapterWorkdirs.push(input.workingDirectory);
               const content = input.prompt.includes("Use pnpm for package scripts.")
                 ? "with memory\n"
                 : "without memory\n";
-              writeFileSync(join(workingDirectory, "answer.txt"), content, "utf8");
+              writeFileSync(join(input.workingDirectory, "answer.txt"), content, "utf8");
               return {
                 finalResponse: content.trim(),
                 items: [
@@ -2008,15 +2011,175 @@ describe("api", () => {
     );
     expect(compare.json().withoutMemory.result.fileChangeArtifacts[0].files[0]).toMatchObject({
       path: "answer.txt",
-      captureStatus: "unavailable",
-      statusMessage: "Pre-existing changes prevented isolated hunk capture for this path.",
-      hunks: []
+      captureStatus: "captured"
     });
+    expect(compare.json().withoutMemory.result.fileChangeArtifacts[0].files[0].hunks[0].lines).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: "add", content: "without memory" })])
+    );
+    expect(adapterWorkdirs).toHaveLength(2);
+    expect(adapterWorkdirs[0]).not.toBe(workingDirectory);
+    expect(adapterWorkdirs[1]).not.toBe(workingDirectory);
+    expect(adapterWorkdirs[0]).not.toBe(adapterWorkdirs[1]);
+    expect(execFileSync("git", ["-C", workingDirectory, "status", "--porcelain=v1"], { encoding: "utf8" })).toBe("");
     const childEvents = [
       ...store.listEvents(compare.json().withMemory.session.id),
       ...store.listEvents(compare.json().withoutMemory.session.id)
     ];
     expect(childEvents.filter((event) => event.category === "file_change_artifact")).toHaveLength(2);
+    expect(childEvents.filter((event) => event.title === "Compare workdir isolated")).toHaveLength(2);
+    expect(childEvents.filter((event) => event.title === "Compare workdir isolated")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          metadata: expect.objectContaining({ isolated: true, strategy: "git_worktree" })
+        })
+      ])
+    );
+  });
+
+  it("falls back to the source workdir when ignored baseline files are present", async () => {
+    const workingDirectory = mkdtempSync(join(tmpdir(), "signal-recycler-compare-ignored-"));
+    execFileSync("git", ["-C", workingDirectory, "init"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "config", "user.email", "test@example.com"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "config", "user.name", "Signal Recycler Test"], { stdio: "ignore" });
+    writeFileSync(join(workingDirectory, ".gitignore"), ".env\n", "utf8");
+    writeFileSync(join(workingDirectory, "README.md"), "baseline\n", "utf8");
+    execFileSync("git", ["-C", workingDirectory, "add", ".gitignore", "README.md"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "commit", "-m", "initial"], { stdio: "ignore" });
+    writeFileSync(join(workingDirectory, ".env"), "TOKEN=test\n", "utf8");
+    const store = createStore(":memory:");
+    const adapterWorkdirs: string[] = [];
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      workingDirectory,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {
+          mock: {
+            id: "mock",
+            run: async (input) => {
+              if (!input.workingDirectory) throw new Error("Expected compare leg working directory");
+              adapterWorkdirs.push(input.workingDirectory);
+              if (!existsSync(join(input.workingDirectory, ".env"))) {
+                throw new Error("ignored baseline missing");
+              }
+              return { finalResponse: "saw ignored baseline", items: [] };
+            }
+          }
+        }
+      })
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: { title: "Ignored" } });
+    const id = session.json().id;
+    store.createEvent({
+      sessionId: id,
+      category: "codex_event",
+      title: "User prompt",
+      body: "Read the ignored baseline.",
+      metadata: { phase: "input", adapter: "mock" }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(200);
+    expect(adapterWorkdirs).toEqual([workingDirectory, workingDirectory]);
+    const childEvents = [
+      ...store.listEvents(compare.json().withMemory.session.id),
+      ...store.listEvents(compare.json().withoutMemory.session.id)
+    ];
+    expect(childEvents.filter((event) => event.title === "Compare workdir isolation unavailable")).toHaveLength(2);
+    expect(childEvents.filter((event) => event.title === "Compare workdir isolation unavailable")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          metadata: expect.objectContaining({
+            isolated: false,
+            reason: expect.stringContaining("ignored files"),
+            strategy: "original_workdir"
+          })
+        })
+      ])
+    );
+  });
+
+  it("falls back to the source workdir when submodules have local changes", async () => {
+    const submoduleSource = mkdtempSync(join(tmpdir(), "signal-recycler-submodule-source-"));
+    execFileSync("git", ["-C", submoduleSource, "init"], { stdio: "ignore" });
+    execFileSync("git", ["-C", submoduleSource, "config", "user.email", "test@example.com"], { stdio: "ignore" });
+    execFileSync("git", ["-C", submoduleSource, "config", "user.name", "Signal Recycler Test"], { stdio: "ignore" });
+    writeFileSync(join(submoduleSource, "tool.txt"), "baseline\n", "utf8");
+    execFileSync("git", ["-C", submoduleSource, "add", "tool.txt"], { stdio: "ignore" });
+    execFileSync("git", ["-C", submoduleSource, "commit", "-m", "initial"], { stdio: "ignore" });
+    const workingDirectory = mkdtempSync(join(tmpdir(), "signal-recycler-compare-submodule-"));
+    execFileSync("git", ["-C", workingDirectory, "init"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "config", "user.email", "test@example.com"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "config", "user.name", "Signal Recycler Test"], { stdio: "ignore" });
+    execFileSync(
+      "git",
+      ["-C", workingDirectory, "-c", "protocol.file.allow=always", "submodule", "add", submoduleSource, "vendor/tool"],
+      { stdio: "ignore" }
+    );
+    execFileSync("git", ["-C", workingDirectory, "commit", "-am", "add submodule"], { stdio: "ignore" });
+    writeFileSync(join(workingDirectory, "vendor/tool/tool.txt"), "modified\n", "utf8");
+    const store = createStore(":memory:");
+    const adapterWorkdirs: string[] = [];
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      workingDirectory,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {
+          mock: {
+            id: "mock",
+            run: async (input) => {
+              if (!input.workingDirectory) throw new Error("Expected compare leg working directory");
+              adapterWorkdirs.push(input.workingDirectory);
+              return { finalResponse: "saw submodule baseline", items: [] };
+            }
+          }
+        }
+      })
+    });
+    const session = await app.inject({ method: "POST", url: "/api/sessions", payload: { title: "Submodule" } });
+    const id = session.json().id;
+    store.createEvent({
+      sessionId: id,
+      category: "codex_event",
+      title: "User prompt",
+      body: "Read the submodule baseline.",
+      metadata: { phase: "input", adapter: "mock" }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(200);
+    expect(adapterWorkdirs).toEqual([workingDirectory, workingDirectory]);
+    const childEvents = [
+      ...store.listEvents(compare.json().withMemory.session.id),
+      ...store.listEvents(compare.json().withoutMemory.session.id)
+    ];
+    expect(childEvents.filter((event) => event.title === "Compare workdir isolation unavailable")).toHaveLength(2);
+    expect(childEvents.filter((event) => event.title === "Compare workdir isolation unavailable")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          metadata: expect.objectContaining({
+            isolated: false,
+            reason: expect.stringContaining("local changes"),
+            strategy: "original_workdir"
+          })
+        })
+      ])
+    );
   });
 
   it("does not let compare legs create or approve project memory", async () => {

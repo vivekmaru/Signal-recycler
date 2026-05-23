@@ -1,4 +1,8 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { type FastifyInstance, type FastifyRequest } from "fastify";
 import {
   agentAdapterSchema,
@@ -14,6 +18,9 @@ import { type LazyContextIndexStore } from "../services/contextIndexRuntime.js";
 import { processTurn } from "../services/turnProcessor.js";
 import { type SignalRecyclerStore } from "../store.js";
 import { type CodexRunner } from "../types.js";
+
+const execFileAsync = promisify(execFile);
+const MAX_GIT_OUTPUT_BYTES = 1_000_000;
 
 export type RouteOptions = {
   store: SignalRecyclerStore;
@@ -393,6 +400,26 @@ async function runCompareLeg(input: {
       adapter: input.adapter
     }
   });
+  const compareWorkdir = await createCompareWorkdir({
+    sourceWorkingDirectory: input.options.workingDirectory,
+    mode: input.mode
+  });
+  input.options.store.createEvent({
+    sessionId: input.sessionId,
+    category: "codex_event",
+    title: compareWorkdir.isolated ? "Compare workdir isolated" : "Compare workdir isolation unavailable",
+    body: compareWorkdir.message,
+    metadata: {
+      phase: "compare_workdir",
+      compareOfSessionId: input.sourceSessionId,
+      compareMode: input.mode,
+      sourceWorkingDirectory: input.options.workingDirectory,
+      workingDirectory: compareWorkdir.workingDirectory,
+      isolated: compareWorkdir.isolated,
+      strategy: compareWorkdir.strategy,
+      ...(compareWorkdir.reason ? { reason: compareWorkdir.reason } : {})
+    }
+  });
   try {
     return await runSessionArtifact({
       options: input.options,
@@ -401,7 +428,8 @@ async function runCompareLeg(input: {
       prompt: input.prompt,
       adapter: input.adapter,
       memoryMode: input.mode,
-      learningMode: "disabled"
+      learningMode: "disabled",
+      workingDirectory: compareWorkdir.workingDirectory
     });
   } catch (error) {
     const message = (error as Error).message;
@@ -418,6 +446,12 @@ async function runCompareLeg(input: {
       }
     });
     throw error;
+  } finally {
+    try {
+      await compareWorkdir.cleanup();
+    } catch (error) {
+      input.request.log.warn({ err: error }, "Compare workdir cleanup failed");
+    }
   }
 }
 
@@ -429,6 +463,7 @@ async function runSessionArtifact(input: {
   adapter: AgentAdapter;
   memoryMode: "with_memory" | "without_memory";
   learningMode?: "enabled" | "disabled";
+  workingDirectory?: string;
 }) {
   return processTurn({
     store: input.options.store,
@@ -439,7 +474,7 @@ async function runSessionArtifact(input: {
     adapter: input.adapter,
     memoryMode: input.memoryMode,
     ...(input.learningMode ? { learningMode: input.learningMode } : {}),
-    workingDirectory: input.options.workingDirectory,
+    workingDirectory: input.workingDirectory ?? input.options.workingDirectory,
     getContextIndexStore: () => {
       const contextIndexStore = input.options.contextIndexStore.get();
       if (contextIndexStore.ok) return contextIndexStore.value;
@@ -449,6 +484,130 @@ async function runSessionArtifact(input: {
       return null;
     },
     ...(input.options.agentAdapterRegistry ? { agentAdapterRegistry: input.options.agentAdapterRegistry } : {})
+  });
+}
+
+type CompareWorkdir = {
+  workingDirectory: string;
+  isolated: boolean;
+  strategy: "git_worktree" | "original_workdir";
+  message: string;
+  reason?: string;
+  cleanup: () => Promise<void>;
+};
+
+async function createCompareWorkdir(input: {
+  sourceWorkingDirectory: string;
+  mode: "with_memory" | "without_memory";
+}): Promise<CompareWorkdir> {
+  const sourceWorkingDirectory = path.resolve(input.sourceWorkingDirectory);
+  let tempParent: string | null = null;
+  let worktreeRoot: string | null = null;
+  let sourceRoot: string | null = null;
+
+  try {
+    const realSourceWorkingDirectory = await realpath(sourceWorkingDirectory);
+    sourceRoot = await realpath(await gitOutput(realSourceWorkingDirectory, ["rev-parse", "--show-toplevel"]));
+    const status = await gitRawOutput(sourceRoot, [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+      "--ignore-submodules=none"
+    ]);
+    if (status.length > 0) {
+      return fallbackCompareWorkdir(
+        sourceWorkingDirectory,
+        "Source working directory has local changes, so compare isolation was skipped to preserve the live baseline."
+      );
+    }
+    const ignoredStatus = await gitRawOutput(sourceRoot, [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--ignored=matching",
+      "--ignore-submodules=none"
+    ]);
+    const hasIgnoredFiles = ignoredStatus.split("\0").some((entry) => entry.startsWith("!! "));
+    if (hasIgnoredFiles) {
+      return fallbackCompareWorkdir(
+        sourceWorkingDirectory,
+        "Source working directory has ignored files, so compare isolation was skipped to preserve the live baseline."
+      );
+    }
+
+    await gitOutput(sourceRoot, ["rev-parse", "--verify", "HEAD"]);
+    const relativeWorkdir = path.relative(sourceRoot, realSourceWorkingDirectory);
+    if (relativeWorkdir.startsWith("..") || path.isAbsolute(relativeWorkdir)) {
+      return fallbackCompareWorkdir(
+        sourceWorkingDirectory,
+        "Source working directory is outside the Git repository root."
+      );
+    }
+
+    tempParent = await mkdtemp(path.join(os.tmpdir(), "signal-recycler-compare-"));
+    worktreeRoot = path.join(tempParent, input.mode);
+    await execGit(sourceRoot, ["worktree", "add", "--detach", worktreeRoot, "HEAD"]);
+    const workingDirectory = relativeWorkdir ? path.join(worktreeRoot, relativeWorkdir) : worktreeRoot;
+
+    return {
+      workingDirectory,
+      isolated: true,
+      strategy: "git_worktree",
+      message: `Compare leg is running in isolated Git worktree ${workingDirectory}.`,
+      cleanup: async () => {
+        if (sourceRoot && worktreeRoot) {
+          await execGit(sourceRoot, ["worktree", "remove", "--force", worktreeRoot]);
+        }
+        if (tempParent) await rm(tempParent, { recursive: true, force: true });
+      }
+    };
+  } catch (error) {
+    if (sourceRoot && worktreeRoot) {
+      try {
+        await execGit(sourceRoot, ["worktree", "remove", "--force", worktreeRoot]);
+      } catch {
+        // Best effort cleanup before falling back to the original workdir.
+      }
+    }
+    if (tempParent) {
+      try {
+        await rm(tempParent, { recursive: true, force: true });
+      } catch {
+        // Best effort cleanup before falling back to the original workdir.
+      }
+    }
+    return fallbackCompareWorkdir(sourceWorkingDirectory, (error as Error).message);
+  }
+}
+
+function fallbackCompareWorkdir(workingDirectory: string, reason: string): CompareWorkdir {
+  return {
+    workingDirectory,
+    isolated: false,
+    strategy: "original_workdir",
+    reason,
+    message: `Compare leg is using the original working directory because isolation was unavailable: ${reason}`,
+    cleanup: async () => undefined
+  };
+}
+
+async function gitOutput(cwd: string, args: string[]): Promise<string> {
+  return (await gitRawOutput(cwd, args)).trim();
+}
+
+async function gitRawOutput(cwd: string, args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
+    encoding: "utf8",
+    maxBuffer: MAX_GIT_OUTPUT_BYTES
+  });
+  return stdout;
+}
+
+async function execGit(cwd: string, args: string[]): Promise<void> {
+  await execFileAsync("git", ["-C", cwd, ...args], {
+    encoding: "utf8",
+    maxBuffer: MAX_GIT_OUTPUT_BYTES
   });
 }
 
