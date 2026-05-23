@@ -50,12 +50,50 @@ function isNoisyContent(text: string): boolean {
   return NOISE_PATTERNS.some((p) => p.test(text))
 }
 
+function tryCompressTypeScriptDiagnostics(output: string): { output: string; charsRemoved: number } | null {
+  const lines = output.split(/\r?\n/)
+  const diagnosticLines = lines.filter((line) => isTypeScriptDiagnosticLine(line))
+  if (diagnosticLines.length === 0) return null
+
+  const summaryLines = lines.filter((line) => isTypeScriptSummaryLine(line))
+  const retainedLines = [...diagnosticLines, ...summaryLines]
+  const marker = [
+    `[Signal Recycler: compressed TypeScript diagnostics; retained ${diagnosticLines.length} diagnostic line(s)`,
+    summaryLines.length > 0 ? ` and ${summaryLines.length} summary line(s)]` : "]"
+  ].join("")
+  const compressedOutput = [marker, ...retainedLines].join("\n")
+  const netRemoved = output.length - compressedOutput.length
+
+  if (netRemoved < MIN_SAVING) return null
+
+  return { output: compressedOutput, charsRemoved: netRemoved }
+}
+
+function isTypeScriptDiagnosticLine(line: string): boolean {
+  return /^.+\(\d+,\d+\): (?:error|warning) TS\d+: .+$/.test(line)
+}
+
+function isTypeScriptSummaryLine(line: string): boolean {
+  return /^Found \d+ errors?(?: in \d+ files?)?\.$/.test(line)
+}
+
 function tryCompressItem(item: unknown): { item: unknown; charsRemoved: number } | null {
   if (!isPlainObject(item)) return null
   if (!COMPRESSIBLE_TYPES.has(String(item["type"]))) return null
 
   const output = item["output"]
   if (typeof output !== "string") return null
+
+  const typeScriptResult = tryCompressTypeScriptDiagnostics(output)
+  if (typeScriptResult) {
+    return {
+      item: {
+        ...item,
+        output: typeScriptResult.output
+      },
+      charsRemoved: typeScriptResult.charsRemoved
+    }
+  }
   
   // Only compress if the output is long enough to have a head, tail, AND meaningful savings.
   if (output.length <= KEEP_HEAD + KEEP_TAIL + MIN_SAVING) return null

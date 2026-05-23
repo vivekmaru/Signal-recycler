@@ -210,6 +210,68 @@ describe("compressor eval", () => {
       ])
     );
   });
+
+  it("includes a passing TypeScript diagnostics retention case", () => {
+    const fixtureRoot = makeFixtureRoot("signal-recycler-compressor-eval-tsc-");
+    writeFixture(fixtureRoot, "tsc-diagnostics.json", {
+      id: "tsc-diagnostics",
+      title: "TypeScript diagnostics retention fixture",
+      command: "pnpm --filter @signal-recycler/api type-check",
+      inputType: "shell_call_output",
+      outputParts: [
+        {
+          text: "src/components/CheckoutPanel.tsx(42,25): error TS2322: Type 'number' is not assignable to type 'string'.\n"
+        },
+        {
+          text: [
+            "src/components/CheckoutPanel.tsx",
+            "  41 | export function CheckoutPanel() {",
+            "  42 |   const total: string = calculateTotal(cart);",
+            "     |                         ^",
+            "  43 |   return <span>{total}</span>;",
+            "  44 | }",
+            "",
+            "src/components/CheckoutPanel.tsx",
+            "  58 | const amount: number = cents.toFixed(2);",
+            "     |       ^",
+            "  59 | send(amount);",
+            "",
+            "src/server/orders.ts",
+            "  12 | import { missingOrder } from './fixtures';",
+            "     |          ^",
+            "  13 | export const order = missingOrder;",
+            ""
+          ].join("\n"),
+          repeat: 80
+        },
+        {
+          text: "src/components/CheckoutPanel.tsx(58,15): error TS2322: Type 'string' is not assignable to type 'number'.\nsrc/server/orders.ts(12,10): error TS2305: Module '\"./fixtures\"' has no exported member 'missingOrder'.\nFound 3 errors in 2 files.\n"
+        }
+      ],
+      shouldCompress: true,
+      retainedNeedles: [
+        "src/components/CheckoutPanel.tsx(42,25): error TS2322",
+        "src/components/CheckoutPanel.tsx(58,15): error TS2322",
+        "src/server/orders.ts(12,10): error TS2305",
+        "Found 3 errors in 2 files."
+      ],
+      minReductionRatio: 0.8,
+      maxLatencyMs: 20
+    });
+
+    const result = runCompressorEval({ fixtureRoot });
+    const tscCase = result.cases.find((testCase) => testCase.id === "compressor.tsc-diagnostics");
+
+    expect(tscCase).toBeDefined();
+    expect(tscCase?.status).toBe("pass");
+    expect(tscCase?.details).toMatchObject({
+      retainedNeedles: expect.arrayContaining([
+        "src/components/CheckoutPanel.tsx(42,25): error TS2322",
+        "src/server/orders.ts(12,10): error TS2305",
+        "Found 3 errors in 2 files."
+      ])
+    });
+  });
 });
 
 function makeFixtureRoot(prefix: string): string {
