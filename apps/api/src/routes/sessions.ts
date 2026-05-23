@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -619,16 +619,27 @@ async function applySourceOverlay(input: { sourceRoot: string; worktreeRoot: str
     if (!isPathInside(input.sourceRoot, sourcePath) || !isPathInside(input.worktreeRoot, targetPath)) {
       throw new Error(`Refusing to copy unsafe untracked path into compare overlay: ${relativePath}`);
     }
+    const sourceStats = await lstat(sourcePath);
     await mkdir(path.dirname(targetPath), { recursive: true });
-    await cp(sourcePath, targetPath, { errorOnExist: true, force: false, verbatimSymlinks: true });
+    await cp(sourcePath, targetPath, {
+      errorOnExist: true,
+      force: false,
+      recursive: sourceStats.isDirectory(),
+      verbatimSymlinks: true
+    });
   }
 }
 
 async function hasDirtySubmodules(sourceRoot: string): Promise<boolean> {
   const submodulePathKeys = (
-    await gitRawOutput(sourceRoot, ["config", "--file", ".gitmodules", "--name-only", "--get-regexp", "path"]).catch(
-      () => ""
-    )
+    await gitRawOutput(sourceRoot, [
+      "config",
+      "--file",
+      ".gitmodules",
+      "--name-only",
+      "--get-regexp",
+      "^submodule\\..*\\.path$"
+    ]).catch(() => "")
   )
     .split("\n")
     .map((entry) => entry.trim())
@@ -636,8 +647,19 @@ async function hasDirtySubmodules(sourceRoot: string): Promise<boolean> {
 
   for (const submodulePathKey of submodulePathKeys) {
     const submodulePath = await gitOutput(sourceRoot, ["config", "--file", ".gitmodules", "--get", submodulePathKey]);
-    const submoduleRoot = path.resolve(sourceRoot, submodulePath);
+    let submoduleRoot: string;
+    try {
+      submoduleRoot = await realpath(path.resolve(sourceRoot, submodulePath));
+    } catch {
+      continue;
+    }
     if (!isPathInside(sourceRoot, submoduleRoot)) continue;
+    const superprojectRoot = await gitOutput(submoduleRoot, ["rev-parse", "--show-superproject-working-tree"]).catch(
+      () => ""
+    );
+    if (!superprojectRoot) continue;
+    const realSuperprojectRoot = await realpath(superprojectRoot).catch(() => "");
+    if (realSuperprojectRoot !== sourceRoot) continue;
     const status = await gitRawOutput(submoduleRoot, [
       "status",
       "--porcelain=v1",

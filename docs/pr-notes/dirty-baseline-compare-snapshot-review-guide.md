@@ -11,23 +11,23 @@ The implementation keeps the existing clean detached Git worktree path, then add
 - `apps/api/src/routes/sessions.ts`
   - Adds `git_worktree_overlay` as an explicit compare workdir strategy.
   - Applies tracked dirty source changes to the detached compare worktree with `git diff --binary HEAD --` plus `git apply`.
-  - Copies non-ignored untracked files into each compare worktree with parent directory creation and path-boundary checks.
+  - Copies non-ignored untracked files and directory entries into each compare worktree with parent directory creation and path-boundary checks.
   - Leaves ignored-only baselines on the existing original-workdir fallback path.
   - Preserves dirty-submodule and submodule-gitlink fallback rather than trying to snapshot nested repositories in this slice.
-  - Ignores malformed `.gitmodules` paths that resolve outside the source repo while checking whether submodule worktrees are dirty.
+  - Restricts dirty-submodule checks to real submodule path keys, real submodule checkouts, and paths whose real location stays inside the source repo.
 
 - `apps/api/src/server.test.ts`
   - Adds a regression test for dirty tracked files, dirty untracked files, and ignored cache output in the source workdir.
   - Verifies both compare legs receive separate isolated workdirs, see the dirty tracked/untracked baseline, omit ignored files, capture file-change artifacts, and leave the source status unchanged.
-  - Keeps neighboring clean-worktree, ignored-only, dirty-submodule, submodule-gitlink, and malformed-`.gitmodules` compare tests in place.
+  - Keeps neighboring clean-worktree, untracked-directory, ignored-only, dirty-submodule, submodule-gitlink, and malformed-`.gitmodules` compare tests in place.
 
 ## Reviewer Focus Areas
 
-- Confirm the overlay captures only the source changes Git can safely describe: tracked `HEAD` diff plus non-ignored untracked files.
+- Confirm the overlay captures only the source changes Git can safely describe: tracked `HEAD` diff plus non-ignored untracked files and directory entries.
 - Confirm ignored folders are not copied when a dirty overlay is available.
 - Confirm ignored-only workdirs still fall back explicitly, preserving the previous conservative behavior for required ignored files like local `.env` fixtures.
 - Confirm dirty submodules and submodule gitlink changes still fall back instead of being silently represented by an incomplete parent-repo patch.
-- Confirm `.gitmodules` paths outside the source repo are ignored before probing submodule status.
+- Confirm `.gitmodules` scanning ignores non-path keys, stale normal-directory entries, and symlinked paths that resolve outside the source repo before probing submodule status.
 - Confirm compare audit events expose the selected strategy so reviewers can distinguish `git_worktree`, `git_worktree_overlay`, and `original_workdir`.
 - Confirm temporary worktree cleanup remains best effort and the source workdir remains untouched.
 
@@ -53,6 +53,11 @@ The implementation keeps the existing clean detached Git worktree path, then add
   - Passed after review follow-up: 3 tests passed, 86 skipped.
 - `pnpm --filter @signal-recycler/api exec vitest run src/server.test.ts src/services/fileChangeArtifacts.test.ts`
   - Passed after review follow-up: 2 test files, 100 tests.
+- `pnpm --filter @signal-recycler/api exec vitest run src/server.test.ts -t "untracked directory|unsafe .gitmodules|non-path and non-submodule"`
+  - Failed before second review follow-up: untracked directory entries and stale/non-path `.gitmodules` entries could force fallback to the original workdir.
+  - Passed after second review follow-up: 3 tests passed, 88 skipped.
+- `pnpm --filter @signal-recycler/api exec vitest run src/server.test.ts src/services/fileChangeArtifacts.test.ts`
+  - Passed after second review follow-up: 2 test files, 102 tests.
 - `pnpm --filter @signal-recycler/api type-check`
   - Passed.
 - `pnpm type-check`

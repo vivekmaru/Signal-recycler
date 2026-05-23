@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -2151,6 +2151,71 @@ describe("api", () => {
     );
   });
 
+  it("copies untracked directory entries into dirty compare overlays", async () => {
+    const workingDirectory = mkdtempSync(join(tmpdir(), "signal-recycler-compare-untracked-dir-"));
+    execFileSync("git", ["-C", workingDirectory, "init"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "config", "user.email", "test@example.com"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "config", "user.name", "Signal Recycler Test"], {
+      stdio: "ignore"
+    });
+    writeFileSync(join(workingDirectory, "context.txt"), "clean context\n", "utf8");
+    execFileSync("git", ["-C", workingDirectory, "add", "context.txt"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "commit", "-m", "initial"], { stdio: "ignore" });
+    writeFileSync(join(workingDirectory, "context.txt"), "dirty context\n", "utf8");
+    const nestedRepo = join(workingDirectory, "scratch-repo");
+    mkdirSync(nestedRepo, { recursive: true });
+    execFileSync("git", ["-C", nestedRepo, "init"], { stdio: "ignore" });
+    writeFileSync(join(nestedRepo, "note.txt"), "nested note\n", "utf8");
+    const store = createStore(":memory:");
+    const adapterWorkdirs: string[] = [];
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      workingDirectory,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {
+          mock: {
+            id: "mock",
+            run: async (input) => {
+              if (!input.workingDirectory) throw new Error("Expected compare leg working directory");
+              adapterWorkdirs.push(input.workingDirectory);
+              expect(readFileSync(join(input.workingDirectory, "scratch-repo", "note.txt"), "utf8")).toBe(
+                "nested note\n"
+              );
+              return { finalResponse: "saw untracked directory", items: [] };
+            }
+          }
+        }
+      })
+    });
+    const session = await app.inject({
+      method: "POST",
+      url: "/api/sessions",
+      payload: { title: "Untracked directory" }
+    });
+    const id = session.json().id;
+    store.createEvent({
+      sessionId: id,
+      category: "codex_event",
+      title: "User prompt",
+      body: "Read the untracked directory.",
+      metadata: { phase: "input", adapter: "mock" }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(200);
+    expect(adapterWorkdirs).toHaveLength(2);
+    expect(adapterWorkdirs[0]).not.toBe(workingDirectory);
+    expect(adapterWorkdirs[1]).not.toBe(workingDirectory);
+  });
+
   it("falls back to the source workdir when ignored baseline files are present", async () => {
     const workingDirectory = mkdtempSync(join(tmpdir(), "signal-recycler-compare-ignored-"));
     execFileSync("git", ["-C", workingDirectory, "init"], { stdio: "ignore" });
@@ -2464,6 +2529,90 @@ describe("api", () => {
         })
       ])
     );
+  });
+
+  it("ignores non-path and non-submodule .gitmodules entries when checking dirty submodules", async () => {
+    const externalRepo = mkdtempSync(join(tmpdir(), "signal-recycler-non-submodule-external-"));
+    execFileSync("git", ["-C", externalRepo, "init"], { stdio: "ignore" });
+    execFileSync("git", ["-C", externalRepo, "config", "user.email", "test@example.com"], { stdio: "ignore" });
+    execFileSync("git", ["-C", externalRepo, "config", "user.name", "Signal Recycler Test"], { stdio: "ignore" });
+    writeFileSync(join(externalRepo, "external.txt"), "baseline\n", "utf8");
+    execFileSync("git", ["-C", externalRepo, "add", "external.txt"], { stdio: "ignore" });
+    execFileSync("git", ["-C", externalRepo, "commit", "-m", "initial"], { stdio: "ignore" });
+    writeFileSync(join(externalRepo, "external.txt"), "dirty external\n", "utf8");
+    const workingDirectory = mkdtempSync(join(tmpdir(), "signal-recycler-compare-gitmodules-keys-"));
+    execFileSync("git", ["-C", workingDirectory, "init"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "config", "user.email", "test@example.com"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "config", "user.name", "Signal Recycler Test"], {
+      stdio: "ignore"
+    });
+    mkdirSync(join(workingDirectory, "tools/not-a-submodule"), { recursive: true });
+    symlinkSync(externalRepo, join(workingDirectory, "linked-external"));
+    writeFileSync(
+      join(workingDirectory, ".gitmodules"),
+      [
+        `[submodule "pathlib"]`,
+        `\turl = ${externalRepo}`,
+        `[submodule "normal"]`,
+        `\tpath = tools/not-a-submodule`,
+        `\turl = ${externalRepo}`,
+        `[submodule "linked"]`,
+        `\tpath = linked-external`,
+        `\turl = ${externalRepo}`,
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    writeFileSync(join(workingDirectory, "context.txt"), "baseline\n", "utf8");
+    execFileSync("git", ["-C", workingDirectory, "add", ".gitmodules", "context.txt"], { stdio: "ignore" });
+    execFileSync("git", ["-C", workingDirectory, "commit", "-m", "initial"], { stdio: "ignore" });
+    writeFileSync(join(workingDirectory, "context.txt"), "dirty local\n", "utf8");
+    const store = createStore(":memory:");
+    const adapterWorkdirs: string[] = [];
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      workingDirectory,
+      store,
+      codexRunner: {
+        run: async () => {
+          throw new Error("legacy runner should not be used");
+        }
+      },
+      agentAdapterRegistry: createAgentAdapterRegistry({
+        defaultAdapter: "codex_sdk",
+        adapters: {
+          mock: {
+            id: "mock",
+            run: async (input) => {
+              if (!input.workingDirectory) throw new Error("Expected compare leg working directory");
+              adapterWorkdirs.push(input.workingDirectory);
+              expect(readFileSync(join(input.workingDirectory, "context.txt"), "utf8")).toBe("dirty local\n");
+              return { finalResponse: "ignored invalid gitmodules entries", items: [] };
+            }
+          }
+        }
+      })
+    });
+    const session = await app.inject({
+      method: "POST",
+      url: "/api/sessions",
+      payload: { title: "Gitmodules keys" }
+    });
+    const id = session.json().id;
+    store.createEvent({
+      sessionId: id,
+      category: "codex_event",
+      title: "User prompt",
+      body: "Read the local dirty baseline.",
+      metadata: { phase: "input", adapter: "mock" }
+    });
+
+    const compare = await app.inject({ method: "POST", url: `/api/sessions/${id}/compare` });
+
+    expect(compare.statusCode).toBe(200);
+    expect(adapterWorkdirs).toHaveLength(2);
+    expect(adapterWorkdirs[0]).not.toBe(workingDirectory);
+    expect(adapterWorkdirs[1]).not.toBe(workingDirectory);
   });
 
   it("does not let compare legs create or approve project memory", async () => {
