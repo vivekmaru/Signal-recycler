@@ -201,6 +201,22 @@ export const contextIndexStatusSchema = z.object({
 });
 export type ContextIndexStatus = z.infer<typeof contextIndexStatusSchema>;
 
+export const contextIndexReadinessSchema = z.discriminatedUnion("status", [
+  z.object({
+    available: z.literal(true),
+    status: z.literal("available"),
+    error: z.null()
+  }),
+  z.object({
+    available: z.literal(false),
+    status: z.literal("unavailable"),
+    error: z.object({
+      message: z.string().min(1)
+    })
+  })
+]);
+export type ContextIndexReadiness = z.infer<typeof contextIndexReadinessSchema>;
+
 export const contextRetrievalRequestSchema = z.object({
   prompt: z.string().min(1),
   limit: z.number().int().positive().max(20).default(8),
