@@ -65,23 +65,22 @@ describe("compressor eval", () => {
 
   it("fails reviewably when a fixture gold line is not retained", () => {
     const fixtureRoot = makeFixtureRoot("signal-recycler-compressor-eval-loss-");
-    writeFixture(fixtureRoot, "middle-gold-loss.json", {
-      id: "fixture.middle-gold-loss",
-      title: "Middle gold line loss fixture",
+    writeFixture(fixtureRoot, "gold-loss.json", {
+      id: "fixture.gold-loss",
+      title: "Gold line loss fixture",
       command: "pnpm test",
       inputType: "shell_call_output",
       output: [
         "RUN v4.1.5",
-        "error: start marker",
         ".".repeat(1000),
-        "FAIL src/middle.test.ts > this important failure is in the dropped middle",
+        "FAIL src/middle.test.ts > visible failure",
         ".".repeat(1000),
         "AssertionError: tail failure stays visible"
       ].join("\n"),
       shouldCompress: true,
       retainedNeedles: [
-        "FAIL src/middle.test.ts > this important failure is in the dropped middle",
-        "AssertionError: tail failure stays visible"
+        "FAIL src/middle.test.ts > visible failure",
+        "Missing impossible gold line"
       ],
       minReductionRatio: 0.4,
       maxLatencyMs: 20
@@ -91,16 +90,14 @@ describe("compressor eval", () => {
 
     expect(result.status).toBe("fail");
     expect(result.cases[0]).toMatchObject({
-      id: "compressor.fixture.middle-gold-loss",
+      id: "compressor.fixture.gold-loss",
       status: "fail",
       details: {
         retainedNeedles: [
-          "FAIL src/middle.test.ts > this important failure is in the dropped middle",
-          "AssertionError: tail failure stays visible"
+          "FAIL src/middle.test.ts > visible failure",
+          "Missing impossible gold line"
         ],
-        missingNeedles: [
-          "FAIL src/middle.test.ts > this important failure is in the dropped middle"
-        ]
+        missingNeedles: ["Missing impossible gold line"]
       }
     });
   });
@@ -109,6 +106,14 @@ describe("compressor eval", () => {
     const result = runCompressorEval();
 
     expect(result.status).toBe("pass");
+    expect(result.cases.map((testCase) => testCase.id)).toEqual(
+      expect.arrayContaining([
+        "compressor.vitest-tail-error",
+        "compressor.zero-errors",
+        "compressor.vitest-middle-failure",
+        "compressor.pnpm-recursive-test-failure"
+      ])
+    );
     expect(result.metrics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "compressor_target_reduction_ratio", value: 0.7 }),

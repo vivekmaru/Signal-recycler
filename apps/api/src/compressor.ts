@@ -120,6 +120,80 @@ function isTypeScriptSummaryLine(line: string): boolean {
   return /^Found \d+ errors?(?: in (?:\d+ files?|the same file, starting at: .+))?\.?$/.test(plainLine)
 }
 
+function isVitestOrPnpmTestOutput(text: string): boolean {
+  const plainText = stripAnsi(text)
+  const hasVitestMarker =
+    /(^|\n)\s*RUN\s+v\d+\.\d+\.\d+/m.test(plainText) ||
+    /(^|\n)\s*Test Files\s+.*\b(?:failed|passed)\b/m.test(plainText)
+  const hasPnpmVitestCommand = plainText
+    .split(/\r?\n/)
+    .some((line) => isPnpmRecursiveVitestCommandLine(line))
+  return (
+    hasVitestMarker ||
+    hasPnpmVitestCommand
+  )
+}
+
+function isPnpmRecursiveVitestCommandLine(line: string): boolean {
+  if (!/\bERR_PNPM_RECURSIVE_(?:EXEC|RUN)_FIRST_FAIL\b/i.test(line)) return false
+
+  const commandMatch = line.match(/Command failed with exit code \d+:\s*(?<command>.*)$/i)
+  const command = commandMatch?.groups?.command ?? line
+  const tokens = command.split(/\s+/).map((token) => token.replace(/^['"]|['"]$/g, ""))
+  return tokens.some((token) => /(?:^|\/)vitest(?:\.(?:cmd|ps1|sh|js|cjs|mjs|exe))?$/i.test(token))
+}
+
+function isVitestSignalLine(line: string): boolean {
+  const plainLine = stripAnsi(line)
+  const SIGNAL_PATTERNS = [
+    /^\s*RUN\s+v\d+\.\d+\.\d+/,
+    /^\s*FAIL\s+\S+/,
+    /^\s*(?:×|✗|✕)\s+/,
+    /^\s*❯\s+\S+\.(?:test|spec)\.[cm]?[jt]sx?:\d+:\d+/,
+    /\b\S+\.(?:test|spec)\.[cm]?[jt]sx?:\d+:\d+\b/,
+    /^\s*❯\s+\S+\.[cm]?[jt]sx?:\d+:\d+/,
+    /^\s*at\s+.*\(?\S+\.[cm]?[jt]sx?:\d+:\d+\)?/,
+    /^\S.*\/(?:apps|packages)\/[^:\s]+:$/,
+    /\b(?:[A-Z][A-Za-z0-9_]*Error|Error)(?:\s+\[[A-Z0-9_]+\])?:(?:\s|$)/,
+    /^\s*[-+]?\s*(?:Expected|Received)\b:?/,
+    /^\s*expected\b.*\bto\b/i,
+    /^\s*(?:Test Files|Tests|Start at|Duration)\s+/,
+    /\bERR_PNPM_RECURSIVE_(?:EXEC|RUN)_FIRST_FAIL\b/,
+    /Command failed with exit code \d+/
+  ]
+  return SIGNAL_PATTERNS.some((pattern) => pattern.test(plainLine))
+}
+
+function compressVitestOutput(output: string): { output: string; charsRemoved: number } | null {
+  if (!isVitestOrPnpmTestOutput(output)) return null
+
+  const lines = output.split("\n")
+  const compressedLines: string[] = []
+  let omitted = 0
+
+  const flushOmitted = () => {
+    if (omitted === 0) return
+    compressedLines.push(`[Signal Recycler: omitted ${omitted} passing/noisy test line(s)]`)
+    omitted = 0
+  }
+
+  for (const line of lines) {
+    if (isVitestSignalLine(line)) {
+      flushOmitted()
+      compressedLines.push(line)
+    } else {
+      omitted++
+    }
+  }
+  flushOmitted()
+
+  const compressed = compressedLines.join("\n")
+  const charsRemoved = output.length - compressed.length
+  if (charsRemoved < MIN_SAVING) return null
+
+  return { output: compressed, charsRemoved }
+}
+
 function tryCompressItem(item: unknown): { item: unknown; charsRemoved: number } | null {
   if (!isPlainObject(item)) return null
   if (!COMPRESSIBLE_TYPES.has(String(item["type"]))) return null
@@ -135,6 +209,18 @@ function tryCompressItem(item: unknown): { item: unknown; charsRemoved: number }
         output: typeScriptResult.output
       },
       charsRemoved: typeScriptResult.charsRemoved
+    }
+  }
+
+  if (isVitestOrPnpmTestOutput(output)) {
+    const vitestResult = compressVitestOutput(output)
+    if (!vitestResult) return null
+    return {
+      item: {
+        ...item,
+        output: vitestResult.output
+      },
+      charsRemoved: vitestResult.charsRemoved
     }
   }
   

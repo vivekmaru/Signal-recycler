@@ -1,0 +1,26 @@
+{
+  "id": "pnpm-recursive-test-failure",
+  "title": "pnpm recursive test failure wrapper is retained",
+  "command": "pnpm --filter @signal-recycler/api test -- src/compressor.test.ts",
+  "inputType": "shell_call_output",
+  "outputParts": [
+    {
+      "text": "packages/api noisy setup line\n",
+      "repeat": 100
+    },
+    {
+      "text": "/repo/apps/api:\n ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL Command failed with exit code 1: vitest run src/compressor.test.ts\n"
+    },
+    {
+      "text": "packages/api noisy teardown line\n",
+      "repeat": 100
+    }
+  ],
+  "shouldCompress": true,
+  "retainedNeedles": [
+    "/repo/apps/api:",
+    "ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL Command failed with exit code 1: vitest run src/compressor.test.ts"
+  ],
+  "minReductionRatio": 0.7,
+  "maxLatencyMs": 20
+}
