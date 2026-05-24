@@ -14,6 +14,7 @@ This is a focused Phase 6 compressor slice rebased on current `main`, after PR #
   - Matches signals through ANSI color codes while preserving original output text.
   - Restricts pnpm recursive test handling to Vitest-marked output or explicit `vitest` commands.
   - Preserves broader JavaScript `*Error:` headlines and Node coded error forms such as `TypeError [ERR_*]: ...`.
+  - Requires recursive pnpm fallback detection to see `vitest` as an executable/path token, so package names such as `@org/vitest-utils` do not route non-test output through the Vitest line filter.
   - Avoids generic head/tail fallback after output has been identified as Vitest-class output; if line-aware compression is not worthwhile, it keeps the original text.
   - Replaces omitted passing/noisy runs with deterministic line-count markers.
   - Falls back to the existing generic compressor for non-Vitest noisy outputs.
@@ -58,6 +59,10 @@ This is a focused Phase 6 compressor slice rebased on current `main`, after PR #
 - Main-conflict rebase follow-up: `pnpm --filter @signal-recycler/api eval` - passed. Compressor eval reported `compressor_reduction_ratio_avg=0.772`, `compressor_gold_retention_ratio_avg=1`, and `compressor_p95_latency_ms=2.005`.
 - Main-conflict rebase follow-up: `pnpm --filter @signal-recycler/api type-check` - passed.
 - Main-conflict rebase follow-up: `git diff --check` - passed.
+- Review follow-up for pnpm vitest-like package names: `pnpm --filter @signal-recycler/api exec vitest run src/compressor.test.ts src/evals/suites/compressorEval.test.ts` - passed, 2 files and 26 tests.
+- Review follow-up for pnpm vitest-like package names: `pnpm --filter @signal-recycler/api eval` - passed. Compressor eval reported `compressor_reduction_ratio_avg=0.772`, `compressor_gold_retention_ratio_avg=1`, and `compressor_p95_latency_ms=2.075`.
+- Review follow-up for pnpm vitest-like package names: `pnpm --filter @signal-recycler/api type-check` - passed.
+- Review follow-up for pnpm vitest-like package names: `git diff --check` - passed.
 
 ## Explicit Out Of Scope
 

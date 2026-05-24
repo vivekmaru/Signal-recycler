@@ -196,6 +196,24 @@ describe("compressor", () => {
     expect(compressedOutput).toContain("build teardown line 79");
   });
 
+  it("does not treat vitest-like package names as Vitest commands", () => {
+    const output = [
+      ...Array.from({ length: 20 }, (_, index) => `build setup line ${index}`),
+      "/repo/apps/api:",
+      " ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL Command failed with exit code 1: pnpm --filter @org/vitest-utils build",
+      "build failed: missing generated client",
+      "  at packages/vitest-utils/src/build.ts:44:7",
+      ...Array.from({ length: 20 }, (_, index) => `build teardown line ${index}`)
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).not.toContain("[Signal Recycler: omitted");
+    expect(compressedOutput).toContain("build failed: missing generated client");
+    expect(compressedOutput).toContain("packages/vitest-utils/src/build.ts:44:7");
+  });
+
   it("does not route non-Vitest pnpm test failures through the Vitest line filter", () => {
     const output = [
       ...Array.from({ length: 20 }, (_, index) => `tap setup line ${index}`),

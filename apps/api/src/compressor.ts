@@ -125,12 +125,22 @@ function isVitestOrPnpmTestOutput(text: string): boolean {
   const hasVitestMarker =
     /(^|\n)\s*RUN\s+v\d+\.\d+\.\d+/m.test(plainText) ||
     /(^|\n)\s*Test Files\s+.*\b(?:failed|passed)\b/m.test(plainText)
-  const hasPnpmVitestCommand =
-    /(^|\n).*\bERR_PNPM_RECURSIVE_(?:EXEC|RUN)_FIRST_FAIL\b.*\bvitest\b/im.test(plainText)
+  const hasPnpmVitestCommand = plainText
+    .split(/\r?\n/)
+    .some((line) => isPnpmRecursiveVitestCommandLine(line))
   return (
     hasVitestMarker ||
     hasPnpmVitestCommand
   )
+}
+
+function isPnpmRecursiveVitestCommandLine(line: string): boolean {
+  if (!/\bERR_PNPM_RECURSIVE_(?:EXEC|RUN)_FIRST_FAIL\b/i.test(line)) return false
+
+  const commandMatch = line.match(/Command failed with exit code \d+:\s*(?<command>.*)$/i)
+  const command = commandMatch?.groups?.command ?? line
+  const tokens = command.split(/\s+/).map((token) => token.replace(/^['"]|['"]$/g, ""))
+  return tokens.some((token) => /(?:^|\/)vitest(?:\.(?:cmd|ps1|sh|js|cjs|mjs|exe))?$/i.test(token))
 }
 
 function isVitestSignalLine(line: string): boolean {
