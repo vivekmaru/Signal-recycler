@@ -32,6 +32,7 @@ type AppOptions = {
 
 export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const { projectId, workingDirectory } = options;
+  const dashboardUrl = process.env.SIGNAL_RECYCLER_DASHBOARD_URL ?? "http://127.0.0.1:5173";
   const contextIndexStore = createLazyContextIndexStore({
     dbPath: options.contextIndexDbPath ?? options.databasePath ?? ":memory:",
     ...(options.contextIndexStoreFactory ? { storeFactory: options.contextIndexStoreFactory } : {})
@@ -69,7 +70,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     }
   });
 
-  await app.register(cors, { origin: true });
+  await app.register(cors, {
+    origin: dashboardCorsOrigins(dashboardUrl)
+  });
 
   app.addHook("onRequest", async (request) => {
     if (!request.url.startsWith("/proxy/")) return;
@@ -88,7 +91,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       workingDirectoryBasename: path.basename(workingDirectory),
       availableAdapters: options.agentAdapterRegistry?.listAvailable() ?? ["default", "mock", "codex_sdk"],
       defaultAdapter: options.agentAdapterRegistry?.defaultAdapterId() ?? "codex_sdk",
-      dashboardUrl: process.env.SIGNAL_RECYCLER_DASHBOARD_URL ?? "http://127.0.0.1:5173",
+      dashboardUrl,
       database: {
         basename: databasePath ? path.basename(databasePath) : null,
         isSmoke: databasePath.includes("smoke")
@@ -129,5 +132,23 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         message: readiness.error.message
       }
     };
+  }
+}
+
+function dashboardCorsOrigins(dashboardUrl: string): string[] {
+  return Array.from(
+    new Set([
+      normalizeCorsOrigin(dashboardUrl),
+      "http://127.0.0.1:5173",
+      "http://localhost:5173"
+    ])
+  );
+}
+
+function normalizeCorsOrigin(value: string): string {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return value.trim().replace(/\/+$/, "");
   }
 }
