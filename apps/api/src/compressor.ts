@@ -50,12 +50,93 @@ function isNoisyContent(text: string): boolean {
   return NOISE_PATTERNS.some((p) => p.test(text))
 }
 
+function tryCompressTypeScriptDiagnostics(output: string): { output: string; charsRemoved: number } | null {
+  const lines = output.split(/\r?\n/)
+  const retainedLines: string[] = []
+  let diagnosticLines = 0
+  let continuationLines = 0
+  let summaryLines = 0
+  let retainingContinuation = false
+
+  for (const line of lines) {
+    if (isTypeScriptDiagnosticLine(line)) {
+      retainedLines.push(line)
+      diagnosticLines++
+      retainingContinuation = true
+      continue
+    }
+
+    if (isTypeScriptSummaryLine(line)) {
+      retainedLines.push(line)
+      summaryLines++
+      retainingContinuation = false
+      continue
+    }
+
+    if (retainingContinuation && isTypeScriptContinuationLine(line)) {
+      retainedLines.push(line)
+      continuationLines++
+      continue
+    }
+
+    if (line.trim() !== "") {
+      retainingContinuation = false
+    }
+  }
+
+  if (diagnosticLines === 0) return null
+
+  const marker = [
+    `[Signal Recycler: compressed TypeScript diagnostics; retained ${diagnosticLines} diagnostic line(s)`,
+    continuationLines > 0 ? `, ${continuationLines} continuation line(s)` : "",
+    summaryLines > 0 ? ` and ${summaryLines} summary line(s)]` : "]"
+  ].join("")
+  const compressedOutput = [marker, ...retainedLines].join("\n")
+  const netRemoved = output.length - compressedOutput.length
+
+  if (netRemoved < MIN_SAVING) return null
+
+  return { output: compressedOutput, charsRemoved: netRemoved }
+}
+
+function isTypeScriptDiagnosticLine(line: string): boolean {
+  const plainLine = stripAnsi(line)
+  return (
+    /^.+\(\d+,\d+\): (?:error|warning) TS\d+: .+$/.test(plainLine) ||
+    /^.+:\d+:\d+\s+-\s+(?:error|warning) TS\d+: .+$/.test(plainLine) ||
+    /^(?:error|warning) TS\d+: .+$/.test(plainLine)
+  )
+}
+
+function isTypeScriptContinuationLine(line: string): boolean {
+  if (!/^\s+\S/.test(line)) return false
+  if (/^\s*\d+\s+\|/.test(line)) return false
+  if (/^\s*\|\s*(?:\^+|~+)/.test(line)) return false
+  return true
+}
+
+function isTypeScriptSummaryLine(line: string): boolean {
+  const plainLine = stripAnsi(line)
+  return /^Found \d+ errors?(?: in (?:\d+ files?|the same file, starting at: .+))?\.?$/.test(plainLine)
+}
+
 function tryCompressItem(item: unknown): { item: unknown; charsRemoved: number } | null {
   if (!isPlainObject(item)) return null
   if (!COMPRESSIBLE_TYPES.has(String(item["type"]))) return null
 
   const output = item["output"]
   if (typeof output !== "string") return null
+
+  const typeScriptResult = tryCompressTypeScriptDiagnostics(output)
+  if (typeScriptResult) {
+    return {
+      item: {
+        ...item,
+        output: typeScriptResult.output
+      },
+      charsRemoved: typeScriptResult.charsRemoved
+    }
+  }
   
   // Only compress if the output is long enough to have a head, tail, AND meaningful savings.
   if (output.length <= KEEP_HEAD + KEEP_TAIL + MIN_SAVING) return null
@@ -113,4 +194,8 @@ export function compressRequestBody(body: unknown): { body: unknown; result: Com
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function stripAnsi(text: string): string {
+  return text.replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, "")
 }

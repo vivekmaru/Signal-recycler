@@ -1,0 +1,25 @@
+{
+  "id": "vitest-tail-error",
+  "title": "Vitest tail failure is retained",
+  "command": "pnpm test",
+  "inputType": "shell_call_output",
+  "outputParts": [
+    {
+      "text": "RUN v4.1.5\n"
+    },
+    {
+      "text": "PASS src/noise.test.ts\n",
+      "repeat": 180
+    },
+    {
+      "text": "FAIL src/example.test.ts\nAssertionError: expected true to be false\n"
+    }
+  ],
+  "shouldCompress": true,
+  "retainedNeedles": [
+    "FAIL src/example.test.ts",
+    "AssertionError: expected true to be false"
+  ],
+  "minReductionRatio": 0.7,
+  "maxLatencyMs": 20
+}
