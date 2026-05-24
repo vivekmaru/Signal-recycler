@@ -92,6 +92,37 @@ describe("api", () => {
     });
   });
 
+  it("restricts CORS to normalized dashboard origins", async () => {
+    vi.stubEnv("SIGNAL_RECYCLER_DASHBOARD_URL", "http://localhost:5173/");
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store: createStore(":memory:"),
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      }
+    });
+
+    const configuredOrigin = await app.inject({
+      method: "GET",
+      url: "/health",
+      headers: { origin: "http://localhost:5173" }
+    });
+    const defaultDevOrigin = await app.inject({
+      method: "GET",
+      url: "/health",
+      headers: { origin: "http://127.0.0.1:5173" }
+    });
+    const disallowedOrigin = await app.inject({
+      method: "GET",
+      url: "/health",
+      headers: { origin: "https://evil.example" }
+    });
+
+    expect(configuredOrigin.headers["access-control-allow-origin"]).toBe("http://localhost:5173");
+    expect(defaultDevOrigin.headers["access-control-allow-origin"]).toBe("http://127.0.0.1:5173");
+    expect(disallowedOrigin.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
   it("reports context index readiness in config when FTS is available", async () => {
     const app = await createApp({
       ...TEST_APP_OPTIONS,
