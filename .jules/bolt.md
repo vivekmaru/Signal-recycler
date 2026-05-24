@@ -8,3 +8,7 @@
 ## 2024-05-14 - Nested Array Filtering of Global Logs Causes O(N^2) Lag
 **Learning:** Computing metrics across all sessions by calling an iterator that filters the full timeline events array (e.g. `events.filter(...)` inside `sessions.filter(...)`) scales extremely poorly as sessions and events grow. Passing the global `events` array directly into a per-session utility loop caused $O(S \times N)$ operations where $S$ is the number of sessions and $N$ is the total events pool.
 **Action:** Always prefer to pre-group arrays using a `Map` structure upfront, or take advantage of existing pre-grouped data maps (e.g., `eventsBySession`), passing them down rather than doing global filters. For performance critical functions like `buildDashboardMetrics` that iterate through large collections, ensure lookup is an $O(1)$ dictionary or `Map` fetch.
+
+## 2024-05-23 - Avoid SQLite TEMP B-TREE in ORDER BY queries
+**Learning:** SQLite uses expensive temporary B-trees to sort query results when there is an `ORDER BY` clause that is not fully covered by an index. For example, `SELECT * FROM memory_usages WHERE memory_id = ? ORDER BY injected_at DESC, id DESC` requires an index on `(memory_id, injected_at DESC, id DESC)` rather than just `(memory_id, injected_at DESC)`. Similarly, even a simple `SELECT * FROM sessions ORDER BY created_at DESC` needs an index on `(created_at DESC)`.
+**Action:** Always verify `EXPLAIN QUERY PLAN` for queries with `ORDER BY` and ensure the exact column order (and sort direction) matches an index to avoid `USE TEMP B-TREE FOR ORDER BY`.

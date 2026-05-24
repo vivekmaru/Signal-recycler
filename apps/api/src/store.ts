@@ -120,6 +120,10 @@ export function createStore(path: string) {
     CREATE INDEX IF NOT EXISTS idx_sessions_project_created
       ON sessions (project_id, created_at DESC);
 
+    -- ⚡ Bolt: Covering index for SELECT * FROM sessions ORDER BY created_at DESC
+    CREATE INDEX IF NOT EXISTS idx_sessions_created_at
+      ON sessions (created_at DESC);
+
     CREATE INDEX IF NOT EXISTS idx_events_session_created
       ON events (session_id, created_at ASC);
 
@@ -127,6 +131,10 @@ export function createStore(path: string) {
     -- which queries events by project and orders them by created_at DESC.
     CREATE INDEX IF NOT EXISTS idx_events_created_at
       ON events (created_at DESC);
+
+    -- ⚡ Bolt: Covering index for SELECT * FROM rules WHERE project_id = ? ORDER BY created_at DESC
+    CREATE INDEX IF NOT EXISTS idx_rules_project_created
+      ON rules (project_id, created_at DESC);
 
     CREATE INDEX IF NOT EXISTS idx_rules_project_status_created
       ON rules (project_id, status, created_at DESC);
@@ -691,6 +699,18 @@ function migrateSchema(db: DatabaseSync): void {
     ensureMemoryFtsTable(db);
     rebuildMemoryFts(db);
     db.prepare("UPDATE schema_meta SET value = '3' WHERE key = 'schema_version'").run();
+  }
+
+  if (version < 4) {
+    db.exec(`
+      -- ⚡ Bolt: Covering indexes for memory_usages ORDER BY injected_at DESC, id DESC
+      CREATE INDEX IF NOT EXISTS idx_memory_usages_memory_injected_id
+        ON memory_usages (memory_id, injected_at DESC, id DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_memory_usages_project_memory_injected_id
+        ON memory_usages (project_id, memory_id, injected_at DESC, id DESC);
+    `);
+    db.prepare("UPDATE schema_meta SET value = '4' WHERE key = 'schema_version'").run();
   }
 }
 
