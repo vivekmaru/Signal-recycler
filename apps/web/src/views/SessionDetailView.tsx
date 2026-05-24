@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GitCompare, OctagonX, RotateCcw, Search } from "lucide-react";
 import type {
   AgentAdapter,
@@ -97,6 +97,12 @@ export function SessionDetailView({
       setInspectorMode("event");
     }
   }, [events, selectedEventId]);
+
+  const handleSelectEvent = useCallback((event: TimelineEvent) => {
+    setSelectedEventId(event.id);
+    setSelectedMemoryId(null);
+    setInspectorMode("event");
+  }, []);
 
   const summary = useMemo(() => (session ? summarizeSession(session, events, memories) : null), [events, memories, session]);
   const sdkSummary = useMemo(() => summarizeSdkSession(events), [events]);
@@ -340,11 +346,7 @@ export function SessionDetailView({
             <Timeline
               events={events}
               selectedEventId={inspectorMode === "event" ? selectedEventId : null}
-              onSelectEvent={(event) => {
-                setSelectedEventId(event.id);
-                setSelectedMemoryId(null);
-                setInspectorMode("event");
-              }}
+              onSelectEvent={handleSelectEvent}
             />
           ) : null}
           {tab === "context" ? (
@@ -352,11 +354,7 @@ export function SessionDetailView({
               events={contextEvents}
               memories={memories}
               onOpenContextChunk={onOpenContextChunk}
-              onSelectEvent={(event) => {
-                setSelectedEventId(event.id);
-                setSelectedMemoryId(null);
-                setInspectorMode("event");
-              }}
+              onSelectEvent={handleSelectEvent}
               onSelectMemory={selectMemory}
             />
           ) : null}
@@ -374,11 +372,7 @@ export function SessionDetailView({
             <CandidateList
               groups={candidateGroups}
               memories={memories}
-              onSelectEvent={(event) => {
-                setSelectedEventId(event.id);
-                setSelectedMemoryId(null);
-                setInspectorMode("event");
-              }}
+              onSelectEvent={handleSelectEvent}
               onSelectMemory={(memoryId) => {
                 selectMemory(memoryId);
               }}
