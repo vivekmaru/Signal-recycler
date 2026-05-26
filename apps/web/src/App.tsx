@@ -4,6 +4,7 @@ import { compareSession, createSession, listEvents, openSessionEventStream, repl
 import { AppShell } from "./components/AppShell";
 import { Button } from "./components/Button";
 import { useDashboardData } from "./hooks/useDashboardData";
+import { dashboardApiError } from "./lib/apiErrorPresenters";
 import { parseAppLocation, pathForRoute } from "./lib/routes";
 import {
   isSessionDetailRunActive,
@@ -82,7 +83,7 @@ export function App() {
         setSessionDetailReloadKey((key) => key + 1);
       }
     } catch (newSessionError: unknown) {
-      data.setError(errorMessage(newSessionError));
+      data.setError(dashboardApiError(newSessionError));
     } finally {
       setNewSessionRunning(false);
     }
@@ -300,7 +301,13 @@ export function App() {
       }}
     >
       <section className={route === "session" || route === "memory" ? "" : "p-6"}>
-        {data.error ? <ErrorBanner message={data.error} onDismiss={() => data.setError(null)} /> : null}
+        {data.error ? (
+          <ErrorBanner
+            debugDetail={data.error.debugDetail}
+            message={data.error.message}
+            onDismiss={() => data.setError(null)}
+          />
+        ) : null}
         {data.loading ? (
           <div className="rounded-md border border-stone-200 bg-white p-4 text-sm text-stone-500">
             Loading Signal Recycler data...
@@ -399,10 +406,28 @@ function upsertTimelineEvents(events: TimelineEvent[], nextEvents: TimelineEvent
   return mergedEvents;
 }
 
-function ErrorBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+export function ErrorBanner({
+  message,
+  debugDetail,
+  onDismiss
+}: {
+  message: string;
+  debugDetail?: string | null;
+  onDismiss: () => void;
+}) {
   return (
     <div className="mb-4 flex items-start justify-between gap-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-      <span className="break-words">{message}</span>
+      <div className="min-w-0 flex-1">
+        <span className="break-words">{message}</span>
+        {debugDetail ? (
+          <details className="mt-2 text-xs text-red-900">
+            <summary className="cursor-pointer font-semibold text-red-800">Show debug detail</summary>
+            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border border-red-200 bg-white/70 p-2 font-mono text-[11px] leading-5 text-red-950">
+              {debugDetail}
+            </pre>
+          </details>
+        ) : null}
+      </div>
       <button className="font-semibold" onClick={onDismiss} type="button">
         Dismiss
       </button>

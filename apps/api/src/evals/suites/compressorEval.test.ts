@@ -111,9 +111,13 @@ describe("compressor eval", () => {
         "compressor.vitest-tail-error",
         "compressor.zero-errors",
         "compressor.vitest-middle-failure",
-        "compressor.pnpm-recursive-test-failure"
+        "compressor.pnpm-recursive-test-failure",
+        "compressor.tsc-diagnostic-only-real-output"
       ])
     );
+    expect(
+      result.metrics?.find((metric) => metric.name === "compressor_reduction_ratio_avg")?.value
+    ).toBeGreaterThanOrEqual(0.7);
     expect(result.metrics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "compressor_target_reduction_ratio", value: 0.7 }),

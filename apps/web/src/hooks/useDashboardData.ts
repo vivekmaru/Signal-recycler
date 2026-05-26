@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MemoryRecord, SessionRecord, TimelineEvent } from "@signal-recycler/shared";
 import { fetchConfig, listFirehose, listMemories, listSessions, type ApiConfig } from "../api";
+import {
+  dashboardApiError,
+  dashboardRefreshApiError,
+  type DashboardApiError,
+  type DashboardRefreshFailure
+} from "../lib/apiErrorPresenters";
 
 const POLL_INTERVAL_MS = 1500;
 const FIREHOSE_POLL_LIMIT = 250;
@@ -11,7 +17,7 @@ export function useDashboardData() {
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<DashboardApiError | null>(null);
   const mountedRef = useRef(false);
   const latestRefreshIdRef = useRef(0);
 
@@ -27,21 +33,21 @@ export function useDashboardData() {
     ] as const);
     if (!mountedRef.current || refreshId !== latestRefreshIdRef.current) return;
 
-    const failures: string[] = [];
+    const failures: DashboardRefreshFailure[] = [];
     if (configResult.status === "fulfilled") setConfig(configResult.value);
-    else failures.push(`config: ${errorMessage(configResult.reason)}`);
+    else failures.push({ source: "config", error: configResult.reason });
 
     if (sessionsResult.status === "fulfilled") setSessions(sessionsResult.value);
-    else failures.push(`sessions: ${errorMessage(sessionsResult.reason)}`);
+    else failures.push({ source: "sessions", error: sessionsResult.reason });
 
     if (eventsResult.status === "fulfilled") setEvents(eventsResult.value);
-    else failures.push(`events: ${errorMessage(eventsResult.reason)}`);
+    else failures.push({ source: "events", error: eventsResult.reason });
 
     if (memoriesResult.status === "fulfilled") setMemories(memoriesResult.value);
-    else failures.push(`memory: ${errorMessage(memoriesResult.reason)}`);
+    else failures.push({ source: "memory", error: memoriesResult.reason });
 
     if (failures.length > 0) {
-      throw new Error(`Dashboard refresh partially failed: ${failures.join("; ")}`);
+      throw dashboardRefreshApiError(failures);
     }
   }, []);
 
@@ -58,7 +64,7 @@ export function useDashboardData() {
         setLoading(false);
       } catch (refreshError: unknown) {
         if (!cancelled) {
-          setError(errorMessage(refreshError));
+          setError(dashboardApiError(refreshError));
           setLoading(false);
         }
       }
@@ -103,8 +109,4 @@ export function useDashboardData() {
     setError,
     refresh
   };
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

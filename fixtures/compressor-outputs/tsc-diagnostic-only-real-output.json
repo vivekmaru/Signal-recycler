@@ -1,0 +1,33 @@
+{
+  "id": "tsc-diagnostic-only-real-output",
+  "title": "Real TypeScript diagnostic-only output is not truncated by generic compression",
+  "command": "tsc -p /tmp/signal-recycler-real-tsc-*/tsconfig.json --noEmit",
+  "inputType": "shell_call_output",
+  "outputParts": [
+    {
+      "text": "../../../../../tmp/signal-recycler-real-tsc/src/failure-1.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.\n../../../../../tmp/signal-recycler-real-tsc/src/failure-1.ts(3,16): error TS2339: Property 'missing' does not exist on type '{ ready: boolean; }'.\n"
+    },
+    {
+      "text": "../../../../../tmp/signal-recycler-real-tsc/src/failure-noise.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.\n../../../../../tmp/signal-recycler-real-tsc/src/failure-noise.ts(3,16): error TS2339: Property 'missing' does not exist on type '{ ready: boolean; }'.\n",
+      "repeat": 40
+    },
+    {
+      "text": "../../../../../tmp/signal-recycler-real-tsc/src/failure-26.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.\n../../../../../tmp/signal-recycler-real-tsc/src/failure-26.ts(3,16): error TS2339: Property 'missing' does not exist on type '{ ready: boolean; }'.\n"
+    },
+    {
+      "text": "../../../../../tmp/signal-recycler-real-tsc/src/failure-noise.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.\n../../../../../tmp/signal-recycler-real-tsc/src/failure-noise.ts(3,16): error TS2339: Property 'missing' does not exist on type '{ ready: boolean; }'.\n",
+      "repeat": 40
+    },
+    {
+      "text": "../../../../../tmp/signal-recycler-real-tsc/src/failure-36.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.\n../../../../../tmp/signal-recycler-real-tsc/src/failure-36.ts(3,16): error TS2339: Property 'missing' does not exist on type '{ ready: boolean; }'.\n"
+    }
+  ],
+  "shouldCompress": false,
+  "retainedNeedles": [
+    "failure-1.ts(1,14): error TS2322",
+    "failure-26.ts(1,14): error TS2322",
+    "failure-36.ts(3,16): error TS2339"
+  ],
+  "minReductionRatio": 0,
+  "maxLatencyMs": 20
+}

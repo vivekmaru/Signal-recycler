@@ -135,6 +135,26 @@ describe("compressor", () => {
     expect(compressedOutput).not.toContain("|       ~~~~~");
   });
 
+  it("does not fall back to generic compression for diagnostic-only TypeScript output", () => {
+    const diagnostics = Array.from({ length: 36 }, (_, index) => {
+      const fileNumber = index + 1;
+      return [
+        `../../../../../tmp/signal-recycler-real-tsc/src/failure-${fileNumber}.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.`,
+        `../../../../../tmp/signal-recycler-real-tsc/src/failure-${fileNumber}.ts(3,16): error TS2339: Property 'missing' does not exist on type '{ ready: boolean; }'.`
+      ].join("\n");
+    }).join("\n");
+    const items = [{ type: "shell_call_output", output: `${diagnostics}\n` }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(0);
+
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).toContain("failure-1.ts(1,14): error TS2322");
+    expect(compressedOutput).toContain("failure-26.ts(1,14): error TS2322");
+    expect(compressedOutput).toContain("failure-36.ts(3,16): error TS2339");
+    expect(compressedOutput).not.toContain("[Signal Recycler: compressed");
+  });
+
   it("preserves Vitest failure signals when noisy output is compressed", () => {
     const output = [
       " WARN  vite cache warning before test output",
@@ -158,6 +178,28 @@ describe("compressor", () => {
     expect(compressedOutput).toContain("src/math.test.ts:27:16");
     expect(compressedOutput).toContain("Test Files  1 failed | 239 passed (240)");
     expect(compressedOutput).toContain("Tests  1 failed | 412 passed (413)");
+    expect(compressedOutput).not.toContain("src/passing-42.test.ts");
+  });
+
+  it("keeps Vitest output compressible when test failure text contains TypeScript diagnostics", () => {
+    const output = [
+      "RUN v4.1.5 /repo",
+      ...Array.from({ length: 120 }, (_, index) => ` ✓ src/passing-${index}.test.ts > fixture ${index}`),
+      "FAIL src/typecheck-wrapper.test.ts > reports compiler output",
+      "src/example.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.",
+      " ❯ src/typecheck-wrapper.test.ts:27:16",
+      ...Array.from({ length: 120 }, (_, index) => ` ✓ src/trailing-${index}.test.ts > fixture ${index}`),
+      " Test Files  1 failed | 239 passed (240)",
+      "      Tests  1 failed | 412 passed (413)"
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(1);
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).toContain("FAIL src/typecheck-wrapper.test.ts > reports compiler output");
+    expect(compressedOutput).toContain("src/example.ts(1,14): error TS2322");
+    expect(compressedOutput).toContain("src/typecheck-wrapper.test.ts:27:16");
     expect(compressedOutput).not.toContain("src/passing-42.test.ts");
   });
 
