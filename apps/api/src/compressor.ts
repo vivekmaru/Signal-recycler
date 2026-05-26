@@ -99,6 +99,10 @@ function tryCompressTypeScriptDiagnostics(output: string): { output: string; cha
   return { output: compressedOutput, charsRemoved: netRemoved }
 }
 
+function hasTypeScriptDiagnostics(output: string): boolean {
+  return output.split(/\r?\n/).some((line) => isTypeScriptDiagnosticLine(line))
+}
+
 function isTypeScriptDiagnosticLine(line: string): boolean {
   const plainLine = stripAnsi(line)
   return (
@@ -211,6 +215,7 @@ function tryCompressItem(item: unknown): { item: unknown; charsRemoved: number }
       charsRemoved: typeScriptResult.charsRemoved
     }
   }
+  if (hasTypeScriptDiagnostics(output)) return null
 
   if (isVitestOrPnpmTestOutput(output)) {
     const vitestResult = compressVitestOutput(output)

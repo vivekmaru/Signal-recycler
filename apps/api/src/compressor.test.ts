@@ -135,6 +135,26 @@ describe("compressor", () => {
     expect(compressedOutput).not.toContain("|       ~~~~~");
   });
 
+  it("does not fall back to generic compression for diagnostic-only TypeScript output", () => {
+    const diagnostics = Array.from({ length: 36 }, (_, index) => {
+      const fileNumber = index + 1;
+      return [
+        `../../../../../tmp/signal-recycler-real-tsc/src/failure-${fileNumber}.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.`,
+        `../../../../../tmp/signal-recycler-real-tsc/src/failure-${fileNumber}.ts(3,16): error TS2339: Property 'missing' does not exist on type '{ ready: boolean; }'.`
+      ].join("\n");
+    }).join("\n");
+    const items = [{ type: "shell_call_output", output: `${diagnostics}\n` }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(0);
+
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).toContain("failure-1.ts(1,14): error TS2322");
+    expect(compressedOutput).toContain("failure-26.ts(1,14): error TS2322");
+    expect(compressedOutput).toContain("failure-36.ts(3,16): error TS2339");
+    expect(compressedOutput).not.toContain("[Signal Recycler: compressed");
+  });
+
   it("preserves Vitest failure signals when noisy output is compressed", () => {
     const output = [
       " WARN  vite cache warning before test output",

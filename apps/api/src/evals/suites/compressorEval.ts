@@ -99,6 +99,7 @@ export function runCompressorEval(input: RunCompressorEvalInput = {}): EvalSuite
         fixturePath: testCase.fixturePath,
         retainedNeedles: testCase.retainedNeedles,
         missingNeedles,
+        shouldCompress: testCase.shouldCompress,
         minReductionRatio: testCase.minReductionRatio,
         maxLatencyMs: testCase.maxLatencyMs,
         charsRemoved: result.charsRemoved
@@ -108,13 +109,16 @@ export function runCompressorEval(input: RunCompressorEvalInput = {}): EvalSuite
   results.unshift(...loaded.failures);
 
   const executedResults = results.filter((testCase) => testCase.metrics !== undefined);
+  const compressionExpectedResults = executedResults.filter(
+    (testCase) => (testCase.details as { shouldCompress?: unknown } | undefined)?.shouldCompress === true
+  );
 
   const totalTokensSaved = executedResults.reduce(
     (sum, testCase) =>
       sum + Number(testCase.metrics?.find((item) => item.name === "tokens_saved")?.value ?? 0),
     0
   );
-  const reductionRatios = executedResults.map((testCase) =>
+  const reductionRatios = compressionExpectedResults.map((testCase) =>
     Number(testCase.metrics?.find((item) => item.name === "compression_reduction_ratio")?.value ?? 0)
   );
   const retentionRatios = executedResults.map((testCase) =>
