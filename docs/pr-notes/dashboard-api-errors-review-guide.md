@@ -14,6 +14,7 @@ Improves dashboard API error handling so failed API responses render concise use
 - `apps/web/src/lib/apiErrorPresenters.ts`
   - Adds dashboard-facing error presentation helpers that preserve `ApiError.debugDetail` separately from the displayed message.
   - Aggregates partial dashboard refresh failures into concise per-source text plus a combined debug-detail payload.
+  - Uses source-specific fallback text for non-`Error` refresh failures so objects do not render as `[object Object]`.
 - `apps/web/src/hooks/useDashboardData.ts`
   - Stores dashboard errors as `{ message, debugDetail }` instead of losing debug detail when polling catches failures.
 - `apps/web/src/App.tsx`
@@ -23,6 +24,7 @@ Improves dashboard API error handling so failed API responses render concise use
   - Covers plain-text debug responses rendering as status-based UI messages.
 - `apps/web/src/lib/apiErrorPresenters.test.ts`
   - Covers concise dashboard presentation of `ApiError` and partial refresh aggregation.
+  - Covers non-`Error` partial refresh failures using stable source-specific fallback text.
 - `apps/web/src/App.test.tsx`
   - Covers the error banner rendering with and without the optional debug disclosure.
 
@@ -43,6 +45,10 @@ Improves dashboard API error handling so failed API responses render concise use
 - `pnpm --filter @signal-recycler/web test -- apiErrorPresenters.test.ts App.test.tsx` - passed; 15 files, 69 tests.
 - `pnpm --filter @signal-recycler/web test` - passed; 15 files, 69 tests.
 - `pnpm --filter @signal-recycler/web type-check` - passed.
+- PR #60 review follow-up red: `pnpm --filter @signal-recycler/web exec vitest run src/lib/apiErrorPresenters.test.ts -t "uses source-specific fallback"` failed before the fix because object refresh failures rendered as `[object Object]`.
+- PR #60 review follow-up: `pnpm --filter @signal-recycler/web exec vitest run src/lib/apiErrorPresenters.test.ts -t "uses source-specific fallback"` - passed.
+- PR #60 review follow-up: `pnpm --filter @signal-recycler/web exec vitest run src/lib/apiErrorPresenters.test.ts src/App.test.tsx` - passed, 2 files and 5 tests.
+- PR #60 review follow-up: `pnpm --filter @signal-recycler/web type-check` - passed.
 
 ## Explicit Out Of Scope
 

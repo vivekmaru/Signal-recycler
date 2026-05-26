@@ -16,13 +16,15 @@ This branch has been rebased onto `feat/phase-6-compressor-proof-harness` / PR #
   - Preserves indented TypeScript continuation diagnostics, such as overload-specific causes under `TS2769`.
   - Drops pretty source-frame lines and caret guides from compressed output.
   - Preserves `Found N errors...` summary count lines verbatim.
-  - Uses the TypeScript-specific compressor before the existing generic head/tail noisy-output compressor.
+  - Lets Vitest/pnpm test output use its command-specific compressor even when a test failure includes TypeScript diagnostic text.
+  - Uses the TypeScript-specific compressor before the existing generic head/tail noisy-output compressor for non-Vitest output.
   - Keeps the existing minimum net-savings gate before accepting compressed output.
   - Blocks generic fallback for diagnostic-only TypeScript output when TypeScript-specific compression is not worth applying.
 - `apps/api/src/compressor.test.ts`
   - Adds a regression test for multi-diagnostic `tsc` output where the generic compressor would drop middle diagnostics.
   - Adds review-follow-up coverage for continuation diagnostics while still dropping pretty source-frame blocks.
   - Adds real-output regression coverage for diagnostic-only `tsc` output that should remain uncompressed and fully retained.
+  - Adds PR #60 review-follow-up coverage for Vitest output containing TypeScript diagnostics.
 - `apps/api/src/evals/suites/compressorEval.ts`
   - Keeps the proof-harness fixture loader and Phase 6 metrics for reduction ratio, gold retention, latency, and target thresholds.
   - Reports reduction average over compression-expected cases so no-compress negative controls do not dilute the compression gate.
@@ -40,6 +42,7 @@ This branch has been rebased onto `feat/phase-6-compressor-proof-harness` / PR #
 - Confirm the generic compressor fallback behavior is unchanged for non-`tsc` noisy output.
 - Confirm summary counts remain visible for Phase 6 audit/proof work.
 - Confirm diagnostic-only TypeScript output bypasses generic compression and keeps middle diagnostics.
+- Confirm mixed Vitest output with embedded TypeScript diagnostics remains eligible for Vitest compression.
 
 ## Known Non-Blockers And Expected Warnings
 
@@ -68,6 +71,12 @@ This branch has been rebased onto `feat/phase-6-compressor-proof-harness` / PR #
 - `pnpm --filter @signal-recycler/api eval` - passed. Compressor eval reported `compressor_reduction_ratio_avg=0.965`, `compressor_gold_retention_ratio_avg=1`, and `compressor_p95_latency_ms=2.065`.
 - `pnpm --filter @signal-recycler/api type-check` - passed.
 - `git diff --check` - passed.
+- PR #60 review follow-up red: `pnpm --filter @signal-recycler/api exec vitest run src/compressor.test.ts -t "keeps Vitest output compressible"` failed before the fix because TypeScript routing captured mixed Vitest output and dropped the `FAIL` line.
+- PR #60 review follow-up: `pnpm --filter @signal-recycler/api exec vitest run src/compressor.test.ts -t "keeps Vitest output compressible"` - passed.
+- PR #60 review follow-up: `pnpm --filter @signal-recycler/api exec vitest run src/compressor.test.ts src/evals/suites/compressorEval.test.ts` - passed, 2 files and 28 tests.
+- PR #60 review follow-up: `pnpm --filter @signal-recycler/api eval` - passed.
+- PR #60 review follow-up: `pnpm --filter @signal-recycler/api type-check` - passed.
+- PR #60 review follow-up: `git diff --check` - passed.
 
 ## Integration Notes
 

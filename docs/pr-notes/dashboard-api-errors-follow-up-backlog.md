@@ -18,6 +18,7 @@
 
 - API helpers now parse common JSON error shapes. If future backend routes return a different nested error contract, the dashboard will still fall back to status-based messages until that shape is added.
 - Dashboard debug details can contain raw server output. They are opt-in in the UI, but reviewers should keep checking that normal visible error text stays concise.
+- PR #60 review follow-up covered non-`Error` partial refresh failures so object rejections use source-specific fallback text instead of `[object Object]`.
 
 ## Deferred Cleanup
 

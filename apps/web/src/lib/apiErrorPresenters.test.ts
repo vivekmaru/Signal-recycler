@@ -40,4 +40,17 @@ describe("dashboard API error presentation", () => {
     expect(presented.debugDetail).toContain("sessions:");
     expect(presented.debugDetail).toContain("runSession");
   });
+
+  it("uses source-specific fallback text for non-Error refresh failures", () => {
+    const error = dashboardRefreshApiError([
+      {
+        source: "analytics",
+        error: { reason: "missing fixture" }
+      }
+    ]);
+    const presented = dashboardApiError(error);
+
+    expect(presented.message).toBe("Dashboard refresh partially failed: analytics: analytics request failed.");
+    expect(presented.message).not.toContain("[object Object]");
+  });
 });

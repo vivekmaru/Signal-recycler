@@ -149,6 +149,8 @@ function isPnpmRecursiveVitestCommandLine(line: string): boolean {
 
 function isVitestSignalLine(line: string): boolean {
   const plainLine = stripAnsi(line)
+  if (isTypeScriptDiagnosticLine(plainLine)) return true
+
   const SIGNAL_PATTERNS = [
     /^\s*RUN\s+v\d+\.\d+\.\d+/,
     /^\s*FAIL\s+\S+/,
@@ -205,18 +207,6 @@ function tryCompressItem(item: unknown): { item: unknown; charsRemoved: number }
   const output = item["output"]
   if (typeof output !== "string") return null
 
-  const typeScriptResult = tryCompressTypeScriptDiagnostics(output)
-  if (typeScriptResult) {
-    return {
-      item: {
-        ...item,
-        output: typeScriptResult.output
-      },
-      charsRemoved: typeScriptResult.charsRemoved
-    }
-  }
-  if (hasTypeScriptDiagnostics(output)) return null
-
   if (isVitestOrPnpmTestOutput(output)) {
     const vitestResult = compressVitestOutput(output)
     if (!vitestResult) return null
@@ -228,6 +218,18 @@ function tryCompressItem(item: unknown): { item: unknown; charsRemoved: number }
       charsRemoved: vitestResult.charsRemoved
     }
   }
+
+  const typeScriptResult = tryCompressTypeScriptDiagnostics(output)
+  if (typeScriptResult) {
+    return {
+      item: {
+        ...item,
+        output: typeScriptResult.output
+      },
+      charsRemoved: typeScriptResult.charsRemoved
+    }
+  }
+  if (hasTypeScriptDiagnostics(output)) return null
   
   // Only compress if the output is long enough to have a head, tail, AND meaningful savings.
   if (output.length <= KEEP_HEAD + KEEP_TAIL + MIN_SAVING) return null

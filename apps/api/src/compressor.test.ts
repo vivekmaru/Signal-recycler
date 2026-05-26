@@ -181,6 +181,28 @@ describe("compressor", () => {
     expect(compressedOutput).not.toContain("src/passing-42.test.ts");
   });
 
+  it("keeps Vitest output compressible when test failure text contains TypeScript diagnostics", () => {
+    const output = [
+      "RUN v4.1.5 /repo",
+      ...Array.from({ length: 120 }, (_, index) => ` ✓ src/passing-${index}.test.ts > fixture ${index}`),
+      "FAIL src/typecheck-wrapper.test.ts > reports compiler output",
+      "src/example.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.",
+      " ❯ src/typecheck-wrapper.test.ts:27:16",
+      ...Array.from({ length: 120 }, (_, index) => ` ✓ src/trailing-${index}.test.ts > fixture ${index}`),
+      " Test Files  1 failed | 239 passed (240)",
+      "      Tests  1 failed | 412 passed (413)"
+    ].join("\n");
+    const items = [{ type: "shell_call_output", output }];
+    const result = compressHistory(items);
+
+    expect(result.compressions).toBe(1);
+    const compressedOutput = (result.items[0] as { output: string }).output;
+    expect(compressedOutput).toContain("FAIL src/typecheck-wrapper.test.ts > reports compiler output");
+    expect(compressedOutput).toContain("src/example.ts(1,14): error TS2322");
+    expect(compressedOutput).toContain("src/typecheck-wrapper.test.ts:27:16");
+    expect(compressedOutput).not.toContain("src/passing-42.test.ts");
+  });
+
   it("preserves pnpm recursive Vitest failure wrappers", () => {
     const output = [
       ...Array.from({ length: 80 }, (_, index) => `packages/api noisy setup line ${index}`),

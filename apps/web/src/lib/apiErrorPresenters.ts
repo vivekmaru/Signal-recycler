@@ -31,7 +31,7 @@ export function dashboardApiError(error: unknown, fallback = "Dashboard request 
 export function dashboardRefreshApiError(failures: DashboardRefreshFailure[]): DashboardRefreshApiError {
   const presentedFailures = failures.map((failure) => ({
     source: failure.source,
-    ...dashboardApiError(failure.error, String(failure.error))
+    ...dashboardApiError(failure.error, `${failure.source} request failed.`)
   }));
   const message = `Dashboard refresh partially failed: ${presentedFailures
     .map((failure) => `${failure.source}: ${failure.message}`)
