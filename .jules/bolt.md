@@ -12,3 +12,7 @@
 ## 2024-05-23 - Avoid SQLite TEMP B-TREE in ORDER BY queries
 **Learning:** SQLite uses expensive temporary B-trees to sort query results when there is an `ORDER BY` clause that is not fully covered by an index. For example, `SELECT * FROM memory_usages WHERE memory_id = ? ORDER BY injected_at DESC, id DESC` requires an index on `(memory_id, injected_at DESC, id DESC)` rather than just `(memory_id, injected_at DESC)`. Similarly, even a simple `SELECT * FROM sessions ORDER BY created_at DESC` needs an index on `(created_at DESC)`.
 **Action:** Always verify `EXPLAIN QUERY PLAN` for queries with `ORDER BY` and ensure the exact column order (and sort direction) matches an index to avoid `USE TEMP B-TREE FOR ORDER BY`.
+
+## 2024-05-24 - Avoid implicit rowid in SQLite ORDER BY clauses
+**Learning:** Using the implicit \`rowid\` column for tie-breaking in queries (e.g., \`ORDER BY created_at DESC, rowid DESC\`) prevents SQLite from fully utilizing composite indices because \`rowid\` cannot be reliably added to the end of a covering index in the required way. This results in the query planner falling back to an expensive \`USE TEMP B-TREE FOR LAST TERM OF ORDER BY\`.
+**Action:** When a stable sort requires tie-breaking, use an explicit primary key column (like an explicit \`id\`) instead of \`rowid\`. Then, create a composite index that matches the exact column order and direction (e.g., \`CREATE INDEX idx_events_created_at_id ON events (created_at DESC, id DESC)\`).

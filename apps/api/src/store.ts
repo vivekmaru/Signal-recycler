@@ -712,6 +712,19 @@ function migrateSchema(db: DatabaseSync): void {
     `);
     db.prepare("UPDATE schema_meta SET value = '4' WHERE key = 'schema_version'").run();
   }
+
+  if (version < 5) {
+    db.exec(`
+      -- ⚡ Bolt: Covering index for events ORDER BY created_at DESC, id DESC
+      CREATE INDEX IF NOT EXISTS idx_events_created_at_id
+        ON events (created_at DESC, id DESC);
+
+      -- ⚡ Bolt: Covering index for events WHERE session_id = ? ORDER BY created_at ASC, id ASC
+      CREATE INDEX IF NOT EXISTS idx_events_session_created_id
+        ON events (session_id, created_at ASC, id ASC);
+    `);
+    db.prepare("UPDATE schema_meta SET value = '5' WHERE key = 'schema_version'").run();
+  }
 }
 
 function hasMissingRuleMemoryColumns(db: DatabaseSync): boolean {
