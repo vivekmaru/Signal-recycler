@@ -2,3 +2,7 @@
 **Vulnerability:** A Server-Side Request Forgery (SSRF) vulnerability existed in `apps/api/src/routes/proxy.ts`. The proxy route constructed the target upstream URL via string concatenation (`${upstreamBaseUrl.replace(/\/$/, "")}${tail}`) without validating if the resulting URL's origin was strictly the same as the base upstream URL.
 **Learning:** URL string concatenation with unvalidated user input (like the path component of a proxy request) can trick URL parsers (e.g., using `@` or `//` or `http://`) into shifting the origin of the final URL to an attacker-controlled host.
 **Prevention:** Always use the `URL` constructor to compose or validate URLs from components, and explicitly verify that the composed URL's `.origin` strictly matches the intended `.origin`.
+## 2025-06-05 - SSRF Authority Shift Vulnerability
+**Vulnerability:** Constructing proxy URLs using simple string concatenation (`${upstreamBaseUrl}${tail}`) can lead to SSRF if the user-controlled `tail` starts with specific characters (e.g. `//`, `@`). This allows an attacker to manipulate the parsed authority/origin of the resulting URL, potentially bypassing validation logic.
+**Learning:** The URL parser treats `//` as an authority indicator and `@` as user-info within the authority. Bypasses occur because string concatenation does not enforce a path separator before the user input.
+**Prevention:** Always enforce proper path separation when appending user-controlled input to a base URL. Use explicit path slashes (e.g., `/${tail.replace(/^\/+/, "")}`) before parsing with `new URL()`.
