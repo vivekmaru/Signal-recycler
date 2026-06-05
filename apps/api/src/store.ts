@@ -124,13 +124,14 @@ export function createStore(path: string) {
     CREATE INDEX IF NOT EXISTS idx_sessions_created_at
       ON sessions (created_at DESC);
 
-    CREATE INDEX IF NOT EXISTS idx_events_session_created
-      ON events (session_id, created_at ASC);
+    -- ⚡ Bolt: Covering index for events ordered by session and created_at/id
+    CREATE INDEX IF NOT EXISTS idx_events_session_created_id
+      ON events (session_id, created_at ASC, id ASC);
 
     -- ⚡ Bolt: Index to optimize the frequent frontend polling of /api/firehose/events
-    -- which queries events by project and orders them by created_at DESC.
-    CREATE INDEX IF NOT EXISTS idx_events_created_at
-      ON events (created_at DESC);
+    -- which queries events by project and orders them by created_at DESC, id DESC.
+    CREATE INDEX IF NOT EXISTS idx_events_created_at_id
+      ON events (created_at DESC, id DESC);
 
     -- ⚡ Bolt: Covering index for SELECT * FROM rules WHERE project_id = ? ORDER BY created_at DESC
     CREATE INDEX IF NOT EXISTS idx_rules_project_created
@@ -218,7 +219,7 @@ export function createStore(path: string) {
 
     listEvents(sessionId: string): TimelineEvent[] {
       return db
-        .prepare("SELECT * FROM events WHERE session_id = ? ORDER BY created_at ASC, rowid ASC")
+        .prepare("SELECT * FROM events WHERE session_id = ? ORDER BY created_at ASC, id ASC")
         .all(sessionId)
         .map(mapEvent);
     },
@@ -236,7 +237,7 @@ export function createStore(path: string) {
         LEFT JOIN sessions ON sessions.id = events.session_id
         WHERE sessions.project_id = ?
            OR (sessions.id IS NULL AND json_extract(events.metadata, '$.projectId') = ?)
-        ORDER BY events.created_at DESC, events.rowid DESC`;
+        ORDER BY events.created_at DESC, events.id DESC`;
       if (limit === 0) {
         return db.prepare(query).all(projectId, projectId).map(mapEvent);
       }
@@ -370,7 +371,7 @@ export function createStore(path: string) {
                    earlier.approved_at < rules.approved_at
                    OR (
                      earlier.approved_at = rules.approved_at
-                     AND earlier.rowid < rules.rowid
+                     AND earlier.id < rules.id
                    )
                  )
              )
@@ -712,6 +713,21 @@ function migrateSchema(db: DatabaseSync): void {
     `);
     db.prepare("UPDATE schema_meta SET value = '4' WHERE key = 'schema_version'").run();
   }
+
+  if (version < 5) {
+    db.exec(`
+      -- ⚡ Bolt: Replace non-id indexes with id-based indexes to prevent TEMP B-TREE sorts
+      CREATE INDEX IF NOT EXISTS idx_events_session_created_id
+        ON events (session_id, created_at ASC, id ASC);
+
+      CREATE INDEX IF NOT EXISTS idx_events_created_at_id
+        ON events (created_at DESC, id DESC);
+
+      DROP INDEX IF EXISTS idx_events_session_created;
+      DROP INDEX IF EXISTS idx_events_created_at;
+    `);
+    db.prepare("UPDATE schema_meta SET value = '5' WHERE key = 'schema_version'").run();
+  }
 }
 
 function hasMissingRuleMemoryColumns(db: DatabaseSync): boolean {
@@ -884,8 +900,19 @@ function dedupeRules(rules: PlaybookRule[]): PlaybookRule[] {
   });
 }
 
+// ⚡ Bolt: Use a monotonic sortable ID to replace rowid in ORDER BY queries
+let idCounter = 0;
+let lastTimestamp = 0;
 function createId(prefix: string): string {
-  return `${prefix}_${crypto.randomUUID()}`;
+  const nowMs = Date.now();
+  if (nowMs !== lastTimestamp) {
+    lastTimestamp = nowMs;
+    idCounter = 0;
+  }
+  const timestamp = nowMs.toString(36).padStart(11, "0");
+  const counterStr = (idCounter++).toString(36).padStart(4, "0");
+  const random = crypto.randomUUID().split("-")[0];
+  return `${prefix}_${timestamp}_${counterStr}_${random}`;
 }
 
 function now(): string {

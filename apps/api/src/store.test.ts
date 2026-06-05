@@ -40,12 +40,12 @@ describe("store", () => {
     const store = createStore(":memory:");
     const internals = store.inspectSchema();
 
-    expect(internals.schemaVersion).toBe(4);
+    expect(internals.schemaVersion).toBe(5);
     expect(internals.tables).toEqual(expect.arrayContaining(["memory_fts"]));
     expect(internals.indexes).toEqual(
       expect.arrayContaining([
         "idx_sessions_project_created",
-        "idx_events_session_created",
+        "idx_events_session_created_id",
         "idx_rules_project_status_created",
         "idx_rules_project_status_approved",
         "idx_memory_usages_memory_injected",
@@ -99,7 +99,7 @@ describe("store", () => {
       sourceEventId: null
     });
 
-    expect(store.inspectSchema().schemaVersion).toBe(4);
+    expect(store.inspectSchema().schemaVersion).toBe(5);
     expect(candidate.memoryType).toBe("rule");
     expect(candidate.scope).toEqual({ type: "project", value: null });
     expect(candidate.source).toEqual({ kind: "manual", author: "local-user" });
@@ -986,7 +986,7 @@ describe("store", () => {
     const store = createStore(path);
     const rule = store.getRule("rule_existing");
 
-    expect(store.inspectSchema().schemaVersion).toBe(4);
+    expect(store.inspectSchema().schemaVersion).toBe(5);
     expect(rule).toMatchObject({
       memoryType: "rule",
       scope: { type: "project", value: null },
@@ -1163,7 +1163,7 @@ describe("store", () => {
     const store = createStore(path);
     const rule = store.getRule("rule_partial");
 
-    expect(store.inspectSchema().schemaVersion).toBe(4);
+    expect(store.inspectSchema().schemaVersion).toBe(5);
     expect(rule?.updatedAt).toBe("2026-01-01T00:00:00.000Z");
   });
 
