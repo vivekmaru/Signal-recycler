@@ -15,7 +15,7 @@ import {
   memoryScopeSchema,
   memorySourceSchema,
   memoryTypeSchema,
-  ruleStatusSchema
+  ruleStatusSchema,
 } from "@signal-recycler/shared";
 
 type CreateRuleInput = {
@@ -151,10 +151,10 @@ export function createStore(path: string) {
         id: createId("session"),
         projectId: input.projectId,
         title: input.title,
-        createdAt: now()
+        createdAt: now(),
       };
       db.prepare(
-        "INSERT INTO sessions (id, project_id, title, created_at) VALUES (?, ?, ?, ?)"
+        "INSERT INTO sessions (id, project_id, title, created_at) VALUES (?, ?, ?, ?)",
       ).run(session.id, session.projectId, session.title, session.createdAt);
       return session;
     },
@@ -162,11 +162,16 @@ export function createStore(path: string) {
     listSessions(projectId?: string): SessionRecord[] {
       if (projectId !== undefined) {
         return db
-          .prepare("SELECT * FROM sessions WHERE project_id = ? ORDER BY created_at DESC")
+          .prepare(
+            "SELECT * FROM sessions WHERE project_id = ? ORDER BY created_at DESC",
+          )
           .all(projectId)
           .map(mapSession);
       }
-      return db.prepare("SELECT * FROM sessions ORDER BY created_at DESC").all().map(mapSession);
+      return db
+        .prepare("SELECT * FROM sessions ORDER BY created_at DESC")
+        .all()
+        .map(mapSession);
     },
 
     getSession(id: string): SessionRecord | null {
@@ -182,10 +187,10 @@ export function createStore(path: string) {
         title: input.title,
         body: input.body,
         metadata: input.metadata ?? {},
-        createdAt: now()
+        createdAt: now(),
       };
       db.prepare(
-        "INSERT INTO events (id, session_id, category, title, body, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO events (id, session_id, category, title, body, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       ).run(
         event.id,
         event.sessionId,
@@ -193,20 +198,29 @@ export function createStore(path: string) {
         event.title,
         event.body,
         JSON.stringify(event.metadata),
-        event.createdAt
+        event.createdAt,
       );
-      for (const listener of sessionEventSubscribers.get(event.sessionId) ?? []) {
+      for (const listener of sessionEventSubscribers.get(event.sessionId) ??
+        []) {
         try {
           listener(event);
         } catch (error) {
-          console.warn("[signal-recycler] Session event subscriber failed", error);
+          console.warn(
+            "[signal-recycler] Session event subscriber failed",
+            error,
+          );
         }
       }
       return event;
     },
 
-    subscribeToSessionEvents(sessionId: string, listener: SessionEventListener): () => void {
-      const listeners = sessionEventSubscribers.get(sessionId) ?? new Set<SessionEventListener>();
+    subscribeToSessionEvents(
+      sessionId: string,
+      listener: SessionEventListener,
+    ): () => void {
+      const listeners =
+        sessionEventSubscribers.get(sessionId) ??
+        new Set<SessionEventListener>();
       listeners.add(listener);
       sessionEventSubscribers.set(sessionId, listeners);
 
@@ -218,14 +232,16 @@ export function createStore(path: string) {
 
     listEvents(sessionId: string): TimelineEvent[] {
       return db
-        .prepare("SELECT * FROM events WHERE session_id = ? ORDER BY created_at ASC, rowid ASC")
+        .prepare(
+          "SELECT * FROM events WHERE session_id = ? ORDER BY created_at ASC, id ASC",
+        )
         .all(sessionId)
         .map(mapEvent);
     },
 
     listAllEvents(limit = 100): TimelineEvent[] {
       return db
-        .prepare("SELECT * FROM events ORDER BY created_at DESC LIMIT ?")
+        .prepare("SELECT * FROM events ORDER BY created_at DESC, id DESC LIMIT ?")
         .all(limit)
         .map(mapEvent);
     },
@@ -236,12 +252,15 @@ export function createStore(path: string) {
         LEFT JOIN sessions ON sessions.id = events.session_id
         WHERE sessions.project_id = ?
            OR (sessions.id IS NULL AND json_extract(events.metadata, '$.projectId') = ?)
-        ORDER BY events.created_at DESC, events.rowid DESC`;
+        ORDER BY events.created_at DESC, events.id DESC`;
       if (limit === 0) {
         return db.prepare(query).all(projectId, projectId).map(mapEvent);
       }
       const normalizedLimit = Math.max(1, Math.floor(limit));
-      return db.prepare(`${query} LIMIT ?`).all(projectId, projectId, normalizedLimit).map(mapEvent);
+      return db
+        .prepare(`${query} LIMIT ?`)
+        .all(projectId, projectId, normalizedLimit)
+        .map(mapEvent);
     },
 
     createRuleCandidate(input: CreateRuleInput): PlaybookRule {
@@ -258,18 +277,20 @@ export function createStore(path: string) {
         approvedAt: null,
         memoryType: input.memoryType ?? "rule",
         scope: input.scope ?? { type: "project", value: null },
-        source: input.source ?? defaultMemorySource(db, input.projectId, input.sourceEventId ?? null),
+        source:
+          input.source ??
+          defaultMemorySource(db, input.projectId, input.sourceEventId ?? null),
         confidence: input.confidence ?? "medium",
         lastUsedAt: null,
         supersededBy: null,
         syncStatus: input.syncStatus ?? "local",
-        updatedAt: timestamp
+        updatedAt: timestamp,
       };
       db.prepare(
         `INSERT INTO rules (
           id, project_id, status, category, rule, reason, source_event_id, created_at, approved_at,
           memory_type, scope, source, confidence, last_used_at, superseded_by, sync_status, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         rule.id,
         rule.projectId,
@@ -287,7 +308,7 @@ export function createStore(path: string) {
         rule.lastUsedAt,
         rule.supersededBy,
         rule.syncStatus,
-        rule.updatedAt
+        rule.updatedAt,
       );
       syncMemoryFts(db, rule);
       return rule;
@@ -299,7 +320,7 @@ export function createStore(path: string) {
       if (existing.supersededBy) throw new Error(`Rule is superseded: ${id}`);
       const approvedAt = now();
       db.prepare(
-        "UPDATE rules SET status = 'approved', approved_at = ?, updated_at = ? WHERE id = ?"
+        "UPDATE rules SET status = 'approved', approved_at = ?, updated_at = ? WHERE id = ?",
       ).run(approvedAt, approvedAt, id);
       const rule = this.getRule(id);
       if (!rule) throw new Error(`Rule not found: ${id}`);
@@ -313,7 +334,7 @@ export function createStore(path: string) {
       if (existing.supersededBy) throw new Error(`Rule is superseded: ${id}`);
       const updatedAt = now();
       db.prepare(
-        "UPDATE rules SET status = 'rejected', approved_at = NULL, updated_at = ? WHERE id = ?"
+        "UPDATE rules SET status = 'rejected', approved_at = NULL, updated_at = ? WHERE id = ?",
       ).run(updatedAt, id);
       const rule = this.getRule(id);
       if (!rule) throw new Error(`Rule not found: ${id}`);
@@ -328,7 +349,9 @@ export function createStore(path: string) {
 
     listRules(projectId: string): PlaybookRule[] {
       return db
-        .prepare("SELECT * FROM rules WHERE project_id = ? ORDER BY created_at DESC")
+        .prepare(
+          "SELECT * FROM rules WHERE project_id = ? ORDER BY created_at DESC",
+        )
         .all(projectId)
         .map(mapRule);
     },
@@ -336,15 +359,17 @@ export function createStore(path: string) {
     listApprovedRules(projectId: string): PlaybookRule[] {
       return dedupeRules(
         db
-        .prepare(
-          "SELECT * FROM rules WHERE project_id = ? AND status = 'approved' AND superseded_by IS NULL ORDER BY approved_at ASC"
-        )
-        .all(projectId)
-          .map(mapRule)
+          .prepare(
+            "SELECT * FROM rules WHERE project_id = ? AND status = 'approved' AND superseded_by IS NULL ORDER BY approved_at ASC",
+          )
+          .all(projectId)
+          .map(mapRule),
       );
     },
 
-    searchApprovedMemories(input: SearchApprovedMemoriesInput): SearchApprovedMemoriesResult[] {
+    searchApprovedMemories(
+      input: SearchApprovedMemoriesInput,
+    ): SearchApprovedMemoriesResult[] {
       const terms = tokenizeSearchQuery(input.query);
       if (terms.length === 0 || input.limit <= 0) return [];
       const matchQuery = terms.map((term) => `"${term}"`).join(" OR ");
@@ -370,21 +395,24 @@ export function createStore(path: string) {
                    earlier.approved_at < rules.approved_at
                    OR (
                      earlier.approved_at = rules.approved_at
-                     AND earlier.rowid < rules.rowid
+                     AND earlier.id < rules.id
                    )
                  )
              )
            ORDER BY search_score ASC, approved_at ASC, id ASC
-           LIMIT ?`
+           LIMIT ?`,
         )
-        .all(matchQuery, input.projectId, input.projectId, input.limit) as Array<
-        Record<string, unknown> & { search_score: number }
-      >;
+        .all(
+          matchQuery,
+          input.projectId,
+          input.projectId,
+          input.limit,
+        ) as Array<Record<string, unknown> & { search_score: number }>;
 
       return rows.map((row, index) => ({
         memory: mapRule(row),
         rank: index + 1,
-        score: Math.max(0, -Number(row.search_score))
+        score: Math.max(0, -Number(row.search_score)),
       }));
     },
 
@@ -392,7 +420,8 @@ export function createStore(path: string) {
       const memoryRow = db
         .prepare("SELECT * FROM rules WHERE id = ? AND project_id = ?")
         .get(input.memoryId, input.projectId);
-      if (!memoryRow) throw new Error(`Rule not found for project: ${input.memoryId}`);
+      if (!memoryRow)
+        throw new Error(`Rule not found for project: ${input.memoryId}`);
       const memory = mapRule(memoryRow);
       if (memory.status !== "approved" || memory.supersededBy !== null) {
         throw new Error(`Rule is not injectable: ${input.memoryId}`);
@@ -407,7 +436,7 @@ export function createStore(path: string) {
         eventId: input.eventId,
         adapter: input.adapter,
         reason: input.reason,
-        injectedAt
+        injectedAt,
       };
 
       db.exec("BEGIN");
@@ -415,7 +444,7 @@ export function createStore(path: string) {
         db.prepare(
           `INSERT INTO memory_usages (
             id, project_id, memory_id, session_id, event_id, adapter, reason, injected_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           usage.id,
           usage.projectId,
@@ -424,16 +453,22 @@ export function createStore(path: string) {
           usage.eventId,
           usage.adapter,
           usage.reason,
-          usage.injectedAt
+          usage.injectedAt,
         );
         const result = db
           .prepare(
             `UPDATE rules
              SET last_used_at = ?, updated_at = ?
-             WHERE id = ? AND project_id = ? AND status = 'approved' AND superseded_by IS NULL`
+             WHERE id = ? AND project_id = ? AND status = 'approved' AND superseded_by IS NULL`,
           )
-          .run(usage.injectedAt, usage.injectedAt, usage.memoryId, usage.projectId);
-        if (result.changes !== 1) throw new Error(`Rule is not injectable: ${usage.memoryId}`);
+          .run(
+            usage.injectedAt,
+            usage.injectedAt,
+            usage.memoryId,
+            usage.projectId,
+          );
+        if (result.changes !== 1)
+          throw new Error(`Rule is not injectable: ${usage.memoryId}`);
         db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");
@@ -443,15 +478,19 @@ export function createStore(path: string) {
       return usage;
     },
 
-    recordMemoryInjectionEvent(input: RecordMemoryInjectionEventInput): TimelineEvent {
-      if (input.usages.length === 0) throw new Error("Memory injection requires usages");
+    recordMemoryInjectionEvent(
+      input: RecordMemoryInjectionEventInput,
+    ): TimelineEvent {
+      if (input.usages.length === 0)
+        throw new Error("Memory injection requires usages");
       for (const usage of input.usages) {
         const memoryRow = db
           .prepare(
-            "SELECT * FROM rules WHERE id = ? AND project_id = ? AND status = 'approved' AND superseded_by IS NULL"
+            "SELECT * FROM rules WHERE id = ? AND project_id = ? AND status = 'approved' AND superseded_by IS NULL",
           )
           .get(usage.memoryId, usage.projectId);
-        if (!memoryRow) throw new Error(`Rule is not injectable: ${usage.memoryId}`);
+        if (!memoryRow)
+          throw new Error(`Rule is not injectable: ${usage.memoryId}`);
       }
 
       const timestamp = now();
@@ -462,13 +501,13 @@ export function createStore(path: string) {
         title: input.title,
         body: input.body,
         metadata: input.metadata,
-        createdAt: timestamp
+        createdAt: timestamp,
       };
 
       db.exec("BEGIN");
       try {
         db.prepare(
-          "INSERT INTO events (id, session_id, category, title, body, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+          "INSERT INTO events (id, session_id, category, title, body, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         ).run(
           event.id,
           event.sessionId,
@@ -476,7 +515,7 @@ export function createStore(path: string) {
           event.title,
           event.body,
           JSON.stringify(event.metadata),
-          event.createdAt
+          event.createdAt,
         );
 
         for (const usageInput of input.usages) {
@@ -484,7 +523,7 @@ export function createStore(path: string) {
           db.prepare(
             `INSERT INTO memory_usages (
               id, project_id, memory_id, session_id, event_id, adapter, reason, injected_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           ).run(
             usageId,
             usageInput.projectId,
@@ -493,16 +532,22 @@ export function createStore(path: string) {
             event.id,
             usageInput.adapter,
             usageInput.reason,
-            timestamp
+            timestamp,
           );
           const result = db
             .prepare(
               `UPDATE rules
                SET last_used_at = ?, updated_at = ?
-               WHERE id = ? AND project_id = ? AND status = 'approved' AND superseded_by IS NULL`
+               WHERE id = ? AND project_id = ? AND status = 'approved' AND superseded_by IS NULL`,
             )
-            .run(timestamp, timestamp, usageInput.memoryId, usageInput.projectId);
-          if (result.changes !== 1) throw new Error(`Rule is not injectable: ${usageInput.memoryId}`);
+            .run(
+              timestamp,
+              timestamp,
+              usageInput.memoryId,
+              usageInput.projectId,
+            );
+          if (result.changes !== 1)
+            throw new Error(`Rule is not injectable: ${usageInput.memoryId}`);
         }
 
         db.exec("COMMIT");
@@ -517,29 +562,36 @@ export function createStore(path: string) {
     listMemoryUsages(memoryId: string): MemoryUsage[] {
       return db
         .prepare(
-          "SELECT * FROM memory_usages WHERE memory_id = ? ORDER BY injected_at DESC, id DESC"
+          "SELECT * FROM memory_usages WHERE memory_id = ? ORDER BY injected_at DESC, id DESC",
         )
         .all(memoryId)
         .map(mapMemoryUsage);
     },
 
-    listMemoryUsagesForProject(projectId: string, memoryId: string): MemoryUsage[] {
+    listMemoryUsagesForProject(
+      projectId: string,
+      memoryId: string,
+    ): MemoryUsage[] {
       return db
         .prepare(
-          "SELECT * FROM memory_usages WHERE project_id = ? AND memory_id = ? ORDER BY injected_at DESC, id DESC"
+          "SELECT * FROM memory_usages WHERE project_id = ? AND memory_id = ? ORDER BY injected_at DESC, id DESC",
         )
         .all(projectId, memoryId)
         .map(mapMemoryUsage);
     },
 
     supersedeRule(id: string, replacementId: string): PlaybookRule {
-      if (id === replacementId) throw new Error(`Rule cannot supersede itself: ${id}`);
+      if (id === replacementId)
+        throw new Error(`Rule cannot supersede itself: ${id}`);
       const original = this.getRule(id);
       if (!original) throw new Error(`Rule not found: ${id}`);
       const replacement = this.getRule(replacementId);
-      if (!replacement) throw new Error(`Replacement rule not found: ${replacementId}`);
+      if (!replacement)
+        throw new Error(`Replacement rule not found: ${replacementId}`);
       if (replacement.projectId !== original.projectId) {
-        throw new Error(`Replacement rule not found in project: ${replacementId}`);
+        throw new Error(
+          `Replacement rule not found in project: ${replacementId}`,
+        );
       }
       if (replacement.status !== "approved") {
         throw new Error(`Replacement rule is not approved: ${replacementId}`);
@@ -548,7 +600,7 @@ export function createStore(path: string) {
       const updatedAt = now();
       const result = db
         .prepare(
-          "UPDATE rules SET superseded_by = ?, updated_at = ? WHERE id = ? AND project_id = ?"
+          "UPDATE rules SET superseded_by = ?, updated_at = ? WHERE id = ? AND project_id = ?",
         )
         .run(replacementId, updatedAt, id, original.projectId);
       if (result.changes !== 1) throw new Error(`Rule not found: ${id}`);
@@ -564,7 +616,9 @@ export function createStore(path: string) {
       sessionsDeleted: number;
       memoryUsagesDeleted: number;
     } {
-      const usagesResult = db.prepare("DELETE FROM memory_usages WHERE project_id = ?").run(projectId);
+      const usagesResult = db
+        .prepare("DELETE FROM memory_usages WHERE project_id = ?")
+        .run(projectId);
       db.prepare("DELETE FROM memory_fts WHERE project_id = ?").run(projectId);
       const rulesResult = db
         .prepare("DELETE FROM rules WHERE project_id = ?")
@@ -575,12 +629,14 @@ export function createStore(path: string) {
         .all(projectId) as Array<{ id: string }>;
       let eventsDeleted = 0;
       for (const row of sessionRows) {
-        const r = db.prepare("DELETE FROM events WHERE session_id = ?").run(row.id);
+        const r = db
+          .prepare("DELETE FROM events WHERE session_id = ?")
+          .run(row.id);
         eventsDeleted += Number(r.changes);
       }
       const proxyEvents = db
         .prepare(
-          "DELETE FROM events WHERE session_id = 'proxy' AND json_extract(metadata, '$.projectId') = ?"
+          "DELETE FROM events WHERE session_id = 'proxy' AND json_extract(metadata, '$.projectId') = ?",
         )
         .run(projectId);
       eventsDeleted += Number(proxyEvents.changes);
@@ -591,7 +647,7 @@ export function createStore(path: string) {
         rulesDeleted: Number(rulesResult.changes),
         eventsDeleted,
         sessionsDeleted: Number(sessionsResult.changes),
-        memoryUsagesDeleted: Number(usagesResult.changes)
+        memoryUsagesDeleted: Number(usagesResult.changes),
       };
     },
 
@@ -601,7 +657,7 @@ export function createStore(path: string) {
         "# Signal Recycler Playbook",
         "",
         "Approved project rules learned from prior Codex sessions.",
-        ""
+        "",
       ];
       if (rules.length === 0) {
         lines.push("_No approved rules yet._");
@@ -614,19 +670,23 @@ export function createStore(path: string) {
       return lines.join("\n");
     },
 
-    inspectSchema(): { schemaVersion: number; indexes: string[]; tables: string[] } {
+    inspectSchema(): {
+      schemaVersion: number;
+      indexes: string[];
+      tables: string[];
+    } {
       const versionRow = db
         .prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'")
         .get() as { value?: string } | undefined;
       const indexes = db
         .prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%' ORDER BY name ASC"
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%' ORDER BY name ASC",
         )
         .all()
         .map((row) => String((row as { name: unknown }).name));
       const tables = db
         .prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name ASC"
+          "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name ASC",
         )
         .all()
         .map((row) => String((row as { name: unknown }).name));
@@ -634,9 +694,9 @@ export function createStore(path: string) {
       return {
         schemaVersion: Number(versionRow?.value ?? 0),
         indexes,
-        tables
+        tables,
       };
-    }
+    },
   };
 }
 
@@ -653,21 +713,33 @@ function migrateSchema(db: DatabaseSync): void {
       addRuleColumnIfMissing(
         db,
         "scope",
-        `TEXT NOT NULL DEFAULT '{"type":"project","value":null}'`
+        `TEXT NOT NULL DEFAULT '{"type":"project","value":null}'`,
       );
       addRuleColumnIfMissing(
         db,
         "source",
-        `TEXT NOT NULL DEFAULT '{"kind":"manual","author":"local-user"}'`
+        `TEXT NOT NULL DEFAULT '{"kind":"manual","author":"local-user"}'`,
       );
-      addRuleColumnIfMissing(db, "confidence", "TEXT NOT NULL DEFAULT 'medium'");
+      addRuleColumnIfMissing(
+        db,
+        "confidence",
+        "TEXT NOT NULL DEFAULT 'medium'",
+      );
       addRuleColumnIfMissing(db, "last_used_at", "TEXT");
       addRuleColumnIfMissing(db, "superseded_by", "TEXT");
-      addRuleColumnIfMissing(db, "sync_status", "TEXT NOT NULL DEFAULT 'local'");
+      addRuleColumnIfMissing(
+        db,
+        "sync_status",
+        "TEXT NOT NULL DEFAULT 'local'",
+      );
       addRuleColumnIfMissing(db, "updated_at", "TEXT");
-      db.prepare("UPDATE rules SET updated_at = created_at WHERE updated_at IS NULL").run();
+      db.prepare(
+        "UPDATE rules SET updated_at = created_at WHERE updated_at IS NULL",
+      ).run();
       backfillEventMemorySources(db);
-      db.prepare("UPDATE schema_meta SET value = '2' WHERE key = 'schema_version'").run();
+      db.prepare(
+        "UPDATE schema_meta SET value = '2' WHERE key = 'schema_version'",
+      ).run();
       db.exec("COMMIT");
     } catch (error) {
       db.exec("ROLLBACK");
@@ -698,7 +770,9 @@ function migrateSchema(db: DatabaseSync): void {
   if (version < 3 || !hasMemoryFtsTable(db)) {
     ensureMemoryFtsTable(db);
     rebuildMemoryFts(db);
-    db.prepare("UPDATE schema_meta SET value = '3' WHERE key = 'schema_version'").run();
+    db.prepare(
+      "UPDATE schema_meta SET value = '3' WHERE key = 'schema_version'",
+    ).run();
   }
 
   if (version < 4) {
@@ -710,7 +784,23 @@ function migrateSchema(db: DatabaseSync): void {
       CREATE INDEX IF NOT EXISTS idx_memory_usages_project_memory_injected_id
         ON memory_usages (project_id, memory_id, injected_at DESC, id DESC);
     `);
-    db.prepare("UPDATE schema_meta SET value = '4' WHERE key = 'schema_version'").run();
+    db.prepare(
+      "UPDATE schema_meta SET value = '4' WHERE key = 'schema_version'",
+    ).run();
+  }
+
+  if (version < 5) {
+    db.exec(`
+      -- ⚡ Bolt: Covering indexes for explicit primary key ordering avoiding TEMP B-TREE sorts
+      CREATE INDEX IF NOT EXISTS idx_events_session_created_id
+        ON events (session_id, created_at ASC, id ASC);
+
+      CREATE INDEX IF NOT EXISTS idx_events_created_id
+        ON events (created_at DESC, id DESC);
+    `);
+    db.prepare(
+      "UPDATE schema_meta SET value = '5' WHERE key = 'schema_version'",
+    ).run();
   }
 }
 
@@ -724,14 +814,14 @@ function hasMissingRuleMemoryColumns(db: DatabaseSync): boolean {
     "last_used_at",
     "superseded_by",
     "sync_status",
-    "updated_at"
+    "updated_at",
   ].some((column) => !columns.has(column));
 }
 
 function addRuleColumnIfMissing(
   db: DatabaseSync,
   column: string,
-  definition: string
+  definition: string,
 ): void {
   const columns = getRuleColumns(db);
   if (columns.has(column)) return;
@@ -743,7 +833,7 @@ function getRuleColumns(db: DatabaseSync): Set<string> {
     db
       .prepare("PRAGMA table_info(rules)")
       .all()
-      .map((row) => String((row as { name: unknown }).name))
+      .map((row) => String((row as { name: unknown }).name)),
   );
 }
 
@@ -777,7 +867,7 @@ function backfillEventMemorySources(db: DatabaseSync): void {
              sessions.project_id = rules.project_id
              OR (sessions.id IS NULL AND json_extract(events.metadata, '$.projectId') = rules.project_id)
            )
-       )`
+       )`,
   ).run();
 }
 
@@ -797,7 +887,9 @@ function ensureMemoryFtsTable(db: DatabaseSync): void {
 
 function hasMemoryFtsTable(db: DatabaseSync): boolean {
   const row = db
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_fts'")
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_fts'",
+    )
     .get();
   return row !== undefined;
 }
@@ -808,7 +900,7 @@ function rebuildMemoryFts(db: DatabaseSync): void {
     `INSERT INTO memory_fts (memory_id, project_id, category, rule, reason, source_text)
      SELECT rules.id, rules.project_id, rules.category, rules.rule, rules.reason, COALESCE(events.body, '')
      FROM rules
-     LEFT JOIN events ON events.id = rules.source_event_id`
+     LEFT JOIN events ON events.id = rules.source_event_id`,
   ).run();
 }
 
@@ -816,18 +908,21 @@ function syncMemoryFts(db: DatabaseSync, rule: PlaybookRule): void {
   db.prepare("DELETE FROM memory_fts WHERE memory_id = ?").run(rule.id);
   db.prepare(
     `INSERT INTO memory_fts (memory_id, project_id, category, rule, reason, source_text)
-     VALUES (?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?)`,
   ).run(
     rule.id,
     rule.projectId,
     rule.category,
     rule.rule,
     rule.reason,
-    sourceTextForRule(db, rule.sourceEventId)
+    sourceTextForRule(db, rule.sourceEventId),
   );
 }
 
-function sourceTextForRule(db: DatabaseSync, sourceEventId: string | null): string {
+function sourceTextForRule(
+  db: DatabaseSync,
+  sourceEventId: string | null,
+): string {
   if (!sourceEventId) return "";
   const row = db
     .prepare("SELECT body FROM events WHERE id = ?")
@@ -858,7 +953,7 @@ const SEARCH_STOP_WORDS = new Set([
   "test",
   "testing",
   "tests",
-  "with"
+  "with",
 ]);
 
 function tokenizeSearchQuery(query: string): string[] {
@@ -884,8 +979,13 @@ function dedupeRules(rules: PlaybookRule[]): PlaybookRule[] {
   });
 }
 
+let idCounter = 0;
+
 function createId(prefix: string): string {
-  return `${prefix}_${crypto.randomUUID()}`;
+  const timestamp = Date.now().toString(36);
+  const counter = (idCounter++ % 1000).toString(36).padStart(2, "0");
+  const random = crypto.randomUUID().slice(0, 8);
+  return `${prefix}_${timestamp}_${counter}_${random}`;
 }
 
 function now(): string {
@@ -895,7 +995,7 @@ function now(): string {
 function defaultMemorySource(
   db: DatabaseSync,
   projectId: string,
-  sourceEventId: string | null
+  sourceEventId: string | null,
 ): MemorySource {
   if (sourceEventId) {
     const row = db
@@ -907,13 +1007,19 @@ function defaultMemorySource(
            AND (
              sessions.project_id = ?
              OR (sessions.id IS NULL AND json_extract(events.metadata, '$.projectId') = ?)
-           )`
+           )`,
       )
-      .get(sourceEventId, projectId, projectId) as { session_id?: string } | undefined;
+      .get(sourceEventId, projectId, projectId) as
+      | { session_id?: string }
+      | undefined;
     if (!row?.session_id) {
       throw new Error(`Source event not found in project: ${sourceEventId}`);
     }
-    return { kind: "event", sessionId: String(row.session_id), eventId: sourceEventId };
+    return {
+      kind: "event",
+      sessionId: String(row.session_id),
+      eventId: sourceEventId,
+    };
   }
   return { kind: "manual", author: "local-user" };
 }
@@ -932,7 +1038,7 @@ function mapSession(row: Record<string, unknown>): SessionRecord {
     id: String(row.id),
     projectId: String(row.project_id),
     title: String(row.title),
-    createdAt: String(row.created_at)
+    createdAt: String(row.created_at),
   };
 }
 
@@ -944,16 +1050,16 @@ function mapEvent(row: Record<string, unknown>): TimelineEvent {
     title: String(row.title),
     body: String(row.body),
     metadata: JSON.parse(String(row.metadata)) as Record<string, unknown>,
-    createdAt: String(row.created_at)
+    createdAt: String(row.created_at),
   };
 }
 
 function mapRule(row: Record<string, unknown>): PlaybookRule {
   const scope = memoryScopeSchema.parse(
-    parseJsonColumn(row.scope, { type: "project", value: null })
+    parseJsonColumn(row.scope, { type: "project", value: null }),
   );
   const source = memorySourceSchema.parse(
-    parseJsonColumn(row.source, { kind: "manual", author: "local-user" })
+    parseJsonColumn(row.source, { kind: "manual", author: "local-user" }),
   );
 
   return {
@@ -963,7 +1069,8 @@ function mapRule(row: Record<string, unknown>): PlaybookRule {
     category: String(row.category),
     rule: String(row.rule),
     reason: String(row.reason),
-    sourceEventId: row.source_event_id === null ? null : String(row.source_event_id),
+    sourceEventId:
+      row.source_event_id === null ? null : String(row.source_event_id),
     createdAt: String(row.created_at),
     approvedAt: row.approved_at === null ? null : String(row.approved_at),
     memoryType: memoryTypeSchema.parse(row.memory_type ?? "rule"),
@@ -979,7 +1086,7 @@ function mapRule(row: Record<string, unknown>): PlaybookRule {
         ? null
         : String(row.superseded_by),
     syncStatus: memorySyncStatusSchema.parse(row.sync_status ?? "local"),
-    updatedAt: String(row.updated_at ?? row.created_at)
+    updatedAt: String(row.updated_at ?? row.created_at),
   };
 }
 
@@ -992,6 +1099,6 @@ function mapMemoryUsage(row: Record<string, unknown>): MemoryUsage {
     eventId: String(row.event_id),
     adapter: String(row.adapter),
     reason: String(row.reason),
-    injectedAt: String(row.injected_at)
+    injectedAt: String(row.injected_at),
   };
 }
