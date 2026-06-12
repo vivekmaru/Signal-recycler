@@ -12,3 +12,7 @@
 ## 2024-05-23 - Avoid SQLite TEMP B-TREE in ORDER BY queries
 **Learning:** SQLite uses expensive temporary B-trees to sort query results when there is an `ORDER BY` clause that is not fully covered by an index. For example, `SELECT * FROM memory_usages WHERE memory_id = ? ORDER BY injected_at DESC, id DESC` requires an index on `(memory_id, injected_at DESC, id DESC)` rather than just `(memory_id, injected_at DESC)`. Similarly, even a simple `SELECT * FROM sessions ORDER BY created_at DESC` needs an index on `(created_at DESC)`.
 **Action:** Always verify `EXPLAIN QUERY PLAN` for queries with `ORDER BY` and ensure the exact column order (and sort direction) matches an index to avoid `USE TEMP B-TREE FOR ORDER BY`.
+
+## 2024-05-24 - Pre-compute Sets instead of using .some() in loops
+**Learning:** Checking for the presence of an element in an array within a loop using `.some()` leads to an O(M * N) bottleneck, particularly affecting the frontend metrics where pending memories were continually checking if their event source matched via `sessionEvents.some()`.
+**Action:** Always pre-compute a `Set` for the array elements (e.g. `const sessionEventIds = new Set(sessionEvents.map(e => e.id));`) and use `.has()` for an O(1) lookup inside the loop, dropping the complexity to O(N + M).
