@@ -10,9 +10,10 @@ export function summarizeSession(
   const sessionEvents = events
     .filter((event) => event.sessionId === session.id)
     .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
+  const sessionEventIds = new Set(sessionEvents.map((event) => event.id));
   const hasError = sessionEvents.some((event) => event.metadata["phase"] === "codex_error" || /failed/i.test(event.title));
   const hasPendingMemory = memories.some(
-    (memory) => memory.status === "pending" && memoryBelongsToSession(memory, session.id, sessionEvents)
+    (memory) => memory.status === "pending" && memoryBelongsToSession(memory, session.id, sessionEventIds)
   );
   const hasInput = sessionEvents.some((event) => event.category === "codex_event" && event.metadata["phase"] === "input");
   const hasTerminal = sessionEvents.some(isTerminalSessionEvent);
@@ -80,9 +81,9 @@ export function buildDashboardMetrics(input: {
   };
 }
 
-function memoryBelongsToSession(memory: MemoryRecord, sessionId: string, sessionEvents: TimelineEvent[]): boolean {
+function memoryBelongsToSession(memory: MemoryRecord, sessionId: string, sessionEventIds: Set<string>): boolean {
   if (memory.source.kind === "event" && memory.source.sessionId === sessionId) return true;
-  return Boolean(memory.sourceEventId && sessionEvents.some((event) => event.id === memory.sourceEventId));
+  return Boolean(memory.sourceEventId && sessionEventIds.has(memory.sourceEventId));
 }
 
 function isTerminalSessionEvent(event: TimelineEvent): boolean {
