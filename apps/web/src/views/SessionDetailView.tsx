@@ -7,9 +7,14 @@ import type {
   FileChangeLine,
   MemoryRecord,
   SessionRecord,
-  TimelineEvent
+  TimelineEvent,
 } from "@signal-recycler/shared";
-import type { MemoryAuditResult, MemoryRetrievalPreview, SessionCompareResult, SessionReplayResult } from "../api";
+import type {
+  MemoryAuditResult,
+  MemoryRetrievalPreview,
+  SessionCompareResult,
+  SessionReplayResult,
+} from "../api";
 import { fetchMemoryAudit, previewMemoryRetrieval } from "../api";
 import { Badge, type BadgeTone } from "../components/Badge";
 import { Button } from "../components/Button";
@@ -17,7 +22,10 @@ import { InspectorPanel } from "../components/InspectorPanel";
 import { MemoryAuditPanel } from "../components/MemoryAuditPanel";
 import { MetricTile } from "../components/MetricTile";
 import { Timeline } from "../components/Timeline";
-import { groupCandidateEvents, type CandidateEventGroup } from "../lib/eventPresenters";
+import {
+  groupCandidateEvents,
+  type CandidateEventGroup,
+} from "../lib/eventPresenters";
 import { formatDateTime, formatTokenDelta } from "../lib/format";
 import { summarizeSdkSession } from "../lib/sdkEventPresenters";
 import {
@@ -25,7 +33,7 @@ import {
   compareAdapterSupported,
   runAdapterOptions,
   sessionExecutionArtifactFromEvents,
-  type SessionExecutionArtifact
+  type SessionExecutionArtifact,
 } from "../lib/sessionRunPresenters";
 import { summarizeSession } from "../lib/sessionPresenters";
 import type { InspectorSelection } from "../types";
@@ -37,7 +45,7 @@ const contextCategories = new Set<TimelineEvent["category"]>([
   "memory_injection",
   "context_retrieval",
   "context_injection",
-  "compression_result"
+  "compression_result",
 ]);
 
 export function SessionDetailView({
@@ -55,7 +63,7 @@ export function SessionDetailView({
   onOpenContextChunk,
   onRunPrompt,
   onReplaySession,
-  onRetryEvents
+  onRetryEvents,
 }: {
   session: SessionRecord | null;
   events: TimelineEvent[];
@@ -73,15 +81,24 @@ export function SessionDetailView({
   onReplaySession: () => Promise<SessionReplayResult>;
   onRetryEvents: () => void;
 }) {
-  const [selectedEventId, setSelectedEventId] = useState<string | null>(events[0]?.id ?? null);
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(
+    events[0]?.id ?? null,
+  );
   const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
-  const [inspectorMode, setInspectorMode] = useState<"event" | "memory" | "session">("event");
+  const [inspectorMode, setInspectorMode] = useState<
+    "event" | "memory" | "session"
+  >("event");
   const [tab, setTab] = useState<SessionTab>("timeline");
-  const [memoryAudit, setMemoryAudit] = useState<MemoryAuditResult | null>(null);
+  const [memoryAudit, setMemoryAudit] = useState<MemoryAuditResult | null>(
+    null,
+  );
   const [memoryAuditLoading, setMemoryAuditLoading] = useState(false);
   const [memoryAuditError, setMemoryAuditError] = useState<string | null>(null);
-  const [compareResult, setCompareResult] = useState<SessionCompareResult | null>(null);
-  const [sessionActionError, setSessionActionError] = useState<string | null>(null);
+  const [compareResult, setCompareResult] =
+    useState<SessionCompareResult | null>(null);
+  const [sessionActionError, setSessionActionError] = useState<string | null>(
+    null,
+  );
   const [compareRunning, setCompareRunning] = useState(false);
   const [replayRunning, setReplayRunning] = useState(false);
 
@@ -92,7 +109,10 @@ export function SessionDetailView({
       return;
     }
 
-    if (!selectedEventId || !events.some((event) => event.id === selectedEventId)) {
+    if (
+      !selectedEventId ||
+      !events.some((event) => event.id === selectedEventId)
+    ) {
       setSelectedEventId(events[0]?.id ?? null);
       setInspectorMode("event");
     }
@@ -104,19 +124,60 @@ export function SessionDetailView({
     setInspectorMode("event");
   }, []);
 
-  const summary = useMemo(() => (session ? summarizeSession(session, events, memories) : null), [events, memories, session]);
+  const summary = useMemo(
+    () => (session ? summarizeSession(session, events, memories) : null),
+    [events, memories, session],
+  );
   const sdkSummary = useMemo(() => summarizeSdkSession(events), [events]);
-  const selectedEvent = events.find((event) => event.id === selectedEventId) ?? null;
-  const selectedMemory = memories.find((memory) => memory.id === selectedMemoryId) ?? null;
-  const selectedMemoryIdForAudit = inspectorMode === "memory" ? (selectedMemory?.id ?? null) : null;
-  const retrievalEvents = events.filter((event) => event.category === "memory_retrieval" || event.category === "context_retrieval");
-  const injectionEvents = events.filter((event) => event.category === "memory_injection");
-  const contextEvents = events.filter((event) => contextCategories.has(event.category));
-  const candidateGroups = groupCandidateEvents(events);
-  const candidateEventCount = candidateGroups.reduce((count, group) => count + group.events.length, 0);
-  const executionArtifact = useMemo(() => sessionExecutionArtifactFromEvents(events), [events]);
+
+  // Optimization: Wrap O(N) derived calculations in useMemo to prevent re-evaluation
+  // on every render cycle caused by frequent API polling updates.
+  const selectedEvent = useMemo(
+    () => events.find((event) => event.id === selectedEventId) ?? null,
+    [events, selectedEventId],
+  );
+  const selectedMemory = useMemo(
+    () => memories.find((memory) => memory.id === selectedMemoryId) ?? null,
+    [memories, selectedMemoryId],
+  );
+
+  const selectedMemoryIdForAudit =
+    inspectorMode === "memory" ? (selectedMemory?.id ?? null) : null;
+
+  const retrievalEvents = useMemo(
+    () =>
+      events.filter(
+        (event) =>
+          event.category === "memory_retrieval" ||
+          event.category === "context_retrieval",
+      ),
+    [events],
+  );
+  const injectionEvents = useMemo(
+    () => events.filter((event) => event.category === "memory_injection"),
+    [events],
+  );
+  const contextEvents = useMemo(
+    () => events.filter((event) => contextCategories.has(event.category)),
+    [events],
+  );
+
+  const candidateGroups = useMemo(() => groupCandidateEvents(events), [events]);
+  const candidateEventCount = useMemo(
+    () =>
+      candidateGroups.reduce((count, group) => count + group.events.length, 0),
+    [candidateGroups],
+  );
+
+  const executionArtifact = useMemo(
+    () => sessionExecutionArtifactFromEvents(events),
+    [events],
+  );
   const canReplay = Boolean(executionArtifact);
-  const canCompare = compareAdapterSupported(executionArtifact?.adapter ?? null, defaultAdapter);
+  const canCompare = compareAdapterSupported(
+    executionArtifact?.adapter ?? null,
+    defaultAdapter,
+  );
   const actionRunning = compareRunning || replayRunning;
   const selection: InspectorSelection =
     inspectorMode === "memory" && selectedMemory
@@ -201,8 +262,8 @@ export function SessionDetailView({
     return (
       <div className="p-6">
         <div className="rounded-md border border-dashed border-stone-300 bg-white p-6 text-sm text-stone-500">
-          No session is selected yet. Open a session from the sessions list to inspect timeline and context
-          envelope data.
+          No session is selected yet. Open a session from the sessions list to
+          inspect timeline and context envelope data.
           <div className="mt-4">
             <Button onClick={onBack}>Open sessions</Button>
           </div>
@@ -228,33 +289,56 @@ export function SessionDetailView({
       <header className="border-b border-stone-200 bg-white">
         <div className="flex flex-wrap items-start justify-between gap-4 px-6 py-4">
           <div className="min-w-0">
-            <button className="mb-2 text-sm text-stone-500 hover:text-stone-950" onClick={onBack} type="button">
+            <button
+              className="mb-2 text-sm text-stone-500 hover:text-stone-950"
+              onClick={onBack}
+              type="button"
+            >
               Back to sessions
             </button>
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <h1 className="truncate text-xl font-semibold text-stone-950">{session.title}</h1>
+              <h1 className="truncate text-xl font-semibold text-stone-950">
+                {session.title}
+              </h1>
               <Badge>{session.id}</Badge>
-              <Badge tone={statusTone(summary.status)}>{summary.status.replaceAll("_", " ")}</Badge>
+              <Badge tone={statusTone(summary.status)}>
+                {summary.status.replaceAll("_", " ")}
+              </Badge>
             </div>
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-stone-500">
               <span>
-                adapter <span className="font-mono text-stone-900">{summary.adapter}</span>
+                adapter{" "}
+                <span className="font-mono text-stone-900">
+                  {summary.adapter}
+                </span>
               </span>
               {sdkSummary.codexThreadId ? (
                 <span>
-                  codex thread <span className="font-mono text-stone-900">{sdkSummary.codexThreadId}</span>
+                  codex thread{" "}
+                  <span className="font-mono text-stone-900">
+                    {sdkSummary.codexThreadId}
+                  </span>
                 </span>
               ) : null}
               {sdkSummary.lifecycle !== "none" ? (
                 <span>
-                  sdk session <span className="font-mono text-stone-900">{sdkLifecycleLabel(sdkSummary.lifecycle)}</span>
+                  sdk session{" "}
+                  <span className="font-mono text-stone-900">
+                    {sdkLifecycleLabel(sdkSummary.lifecycle)}
+                  </span>
                 </span>
               ) : null}
               <span>
-                started <span className="font-mono text-stone-900">{formatDateTime(session.createdAt)}</span>
+                started{" "}
+                <span className="font-mono text-stone-900">
+                  {formatDateTime(session.createdAt)}
+                </span>
               </span>
               <span>
-                duration <span className="font-mono text-stone-900">{summary.durationLabel}</span>
+                duration{" "}
+                <span className="font-mono text-stone-900">
+                  {summary.durationLabel}
+                </span>
               </span>
             </div>
           </div>
@@ -271,12 +355,20 @@ export function SessionDetailView({
               <Button
                 disabled={!canReplay || actionRunning}
                 onClick={() => void runReplay()}
-                title={canReplay ? "Replay this session from its recorded prompt." : "Replay requires a recorded user prompt."}
+                title={
+                  canReplay
+                    ? "Replay this session from its recorded prompt."
+                    : "Replay requires a recorded user prompt."
+                }
               >
                 <RotateCcw size={16} />
                 {replayRunning ? "Replaying..." : "Replay"}
               </Button>
-              <Button disabled title="Abort is disabled; no running-session abort API exists yet." variant="danger">
+              <Button
+                disabled
+                title="Abort is disabled; no running-session abort API exists yet."
+                variant="danger"
+              >
                 <OctagonX size={16} />
                 Abort
               </Button>
@@ -289,9 +381,21 @@ export function SessionDetailView({
           </div>
         </div>
         <div className="grid gap-3 border-t border-stone-200 bg-stone-50 p-3 md:grid-cols-3 xl:grid-cols-6">
-          <MetricTile label="Memories injected" value={summary.memoryIn} detail={`${injectionEvents.length} injection events`} />
-          <MetricTile label="Retrieval events" value={retrievalEvents.length} detail="selected and skipped context" />
-          <MetricTile label="SDK events" value={sdkSummary.eventCount} detail={`${sdkSummary.itemCount} item events`} />
+          <MetricTile
+            label="Memories injected"
+            value={summary.memoryIn}
+            detail={`${injectionEvents.length} injection events`}
+          />
+          <MetricTile
+            label="Retrieval events"
+            value={retrievalEvents.length}
+            detail="selected and skipped context"
+          />
+          <MetricTile
+            label="SDK events"
+            value={sdkSummary.eventCount}
+            detail={`${sdkSummary.itemCount} item events`}
+          />
           <MetricTile
             label="SDK tokens"
             value={`${sdkSummary.totalInputTokens} / ${sdkSummary.totalOutputTokens}`}
@@ -300,9 +404,17 @@ export function SessionDetailView({
           <MetricTile
             label="New memory"
             value={candidateGroups.length}
-            detail={candidateEventCount ? `${candidateEventCount} candidate events` : "none"}
+            detail={
+              candidateEventCount
+                ? `${candidateEventCount} candidate events`
+                : "none"
+            }
           />
-          <MetricTile label="Token delta" value={formatTokenDelta(summary.tokenDelta)} detail="compression result events" />
+          <MetricTile
+            label="Token delta"
+            value={formatTokenDelta(summary.tokenDelta)}
+            detail="compression result events"
+          />
         </div>
         <SessionContinuationPanel
           availableAdapters={availableAdapters}
@@ -311,18 +423,23 @@ export function SessionDetailView({
           session={session}
           onRunPrompt={onRunPrompt}
         />
-        <nav className="flex gap-1 overflow-x-auto border-t border-stone-200 px-6" role="tablist">
+        <nav
+          className="flex gap-1 overflow-x-auto border-t border-stone-200 px-6"
+          role="tablist"
+        >
           {[
             ["timeline", `Timeline ${events.length}`],
             ["context", `Context envelope ${contextEvents.length}`],
             ["diff", "Diff preview"],
-            ["candidates", `Memory candidates ${candidateGroups.length}`]
+            ["candidates", `Memory candidates ${candidateGroups.length}`],
           ].map(([id, label]) => (
             <button
               aria-controls={`session-tabpanel-${id}`}
               aria-selected={tab === id}
               className={`shrink-0 border-b-2 px-3 py-3 text-sm ${
-                tab === id ? "border-amber-500 font-semibold text-stone-950" : "border-transparent text-stone-500"
+                tab === id
+                  ? "border-amber-500 font-semibold text-stone-950"
+                  : "border-transparent text-stone-500"
               }`}
               id={`session-tab-${id}`}
               key={id}
@@ -345,7 +462,9 @@ export function SessionDetailView({
           {tab === "timeline" ? (
             <Timeline
               events={events}
-              selectedEventId={inspectorMode === "event" ? selectedEventId : null}
+              selectedEventId={
+                inspectorMode === "event" ? selectedEventId : null
+              }
               onSelectEvent={handleSelectEvent}
             />
           ) : null}
@@ -398,7 +517,7 @@ function SessionEventsState({
   loading,
   error,
   onBack,
-  onRetryEvents
+  onRetryEvents,
 }: {
   session: SessionRecord;
   loading: boolean;
@@ -408,22 +527,30 @@ function SessionEventsState({
 }) {
   return (
     <div className="p-6">
-      <button className="mb-4 text-sm text-stone-500 hover:text-stone-950" onClick={onBack} type="button">
+      <button
+        className="mb-4 text-sm text-stone-500 hover:text-stone-950"
+        onClick={onBack}
+        type="button"
+      >
         Back to sessions
       </button>
       <div className="rounded-md border border-stone-200 bg-white p-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h1 className="truncate text-xl font-semibold text-stone-950">{session.title}</h1>
+          <h1 className="truncate text-xl font-semibold text-stone-950">
+            {session.title}
+          </h1>
           <Badge>{session.id}</Badge>
         </div>
         {loading ? (
           <p className="mt-4 text-sm leading-6 text-stone-500">
-            Loading the complete event list for this session. Firehose summaries are intentionally not shown here
-            as complete session history.
+            Loading the complete event list for this session. Firehose summaries
+            are intentionally not shown here as complete session history.
           </p>
         ) : (
           <div className="mt-4 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-            <div className="font-semibold">Could not load complete session events.</div>
+            <div className="font-semibold">
+              Could not load complete session events.
+            </div>
             <p className="mt-2 break-words">{error}</p>
             <Button className="mt-4" onClick={onRetryEvents}>
               Retry
@@ -445,7 +572,7 @@ function SessionContinuationPanel({
   availableAdapters,
   running,
   runError,
-  onRunPrompt
+  onRunPrompt,
 }: {
   session: SessionRecord;
   availableAdapters: AgentAdapter[];
@@ -455,7 +582,9 @@ function SessionContinuationPanel({
 }) {
   const options = runAdapterOptions(availableAdapters);
   const [prompt, setPrompt] = useState("");
-  const [adapter, setAdapter] = useState<AgentAdapter>(options[0]?.value ?? "default");
+  const [adapter, setAdapter] = useState<AgentAdapter>(
+    options[0]?.value ?? "default",
+  );
   const [preview, setPreview] = useState<SubmittedPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -490,12 +619,21 @@ function SessionContinuationPanel({
     setPreviewLoading(true);
 
     try {
-      const result = await previewMemoryRetrieval({ prompt: trimmedPrompt, limit: 5 });
-      if (requestIdRef.current === requestId && promptRef.current.trim() === trimmedPrompt) {
+      const result = await previewMemoryRetrieval({
+        prompt: trimmedPrompt,
+        limit: 5,
+      });
+      if (
+        requestIdRef.current === requestId &&
+        promptRef.current.trim() === trimmedPrompt
+      ) {
         setPreview({ prompt: trimmedPrompt, result });
       }
     } catch (error: unknown) {
-      if (requestIdRef.current === requestId && promptRef.current.trim() === trimmedPrompt) {
+      if (
+        requestIdRef.current === requestId &&
+        promptRef.current.trim() === trimmedPrompt
+      ) {
         setPreviewError(errorMessage(error));
       }
     } finally {
@@ -532,9 +670,12 @@ function SessionContinuationPanel({
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-stone-950">Continue session</h2>
+              <h2 className="text-sm font-semibold text-stone-950">
+                Continue session
+              </h2>
               <p className="mt-1 text-sm text-stone-500">
-                Run the next prompt through this Signal Recycler session and keep the audit trail attached to{" "}
+                Run the next prompt through this Signal Recycler session and
+                keep the audit trail attached to{" "}
                 <span className="font-mono text-stone-900">{session.id}</span>.
               </p>
             </div>
@@ -543,7 +684,9 @@ function SessionContinuationPanel({
               <select
                 className="mt-1 block h-9 w-full rounded-md border border-stone-300 bg-white px-2 text-sm normal-case tracking-normal text-stone-950 outline-none focus:border-amber-600 focus:ring-2 focus:ring-amber-100"
                 disabled={running || previewLoading}
-                onChange={(event) => setAdapter(event.target.value as AgentAdapter)}
+                onChange={(event) =>
+                  setAdapter(event.target.value as AgentAdapter)
+                }
                 value={adapter}
               >
                 {options.map((option) => (
@@ -562,19 +705,30 @@ function SessionContinuationPanel({
             value={prompt}
           />
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Button disabled={!hasPrompt || previewLoading || running} onClick={() => void runPreview()} type="button">
+            <Button
+              disabled={!hasPrompt || previewLoading || running}
+              onClick={() => void runPreview()}
+              type="button"
+            >
               <Search size={16} />
               {previewLoading ? "Previewing" : "Preview memory"}
             </Button>
-            <Button disabled={!hasPrompt || running} type="submit" variant="primary">
+            <Button
+              disabled={!hasPrompt || running}
+              type="submit"
+              variant="primary"
+            >
               {running ? "Running..." : "Run in this session"}
             </Button>
             <span className="text-xs text-stone-500">
-              Preview covers implemented memory retrieval only; source chunks come with Phase 5 indexing.
+              Preview covers implemented memory retrieval only; source chunks
+              come with Phase 5 indexing.
             </span>
           </div>
           {runError ? (
-            <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{runError}</div>
+            <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              {runError}
+            </div>
           ) : null}
         </form>
         <MemoryPreviewPanel error={previewError} preview={preview} />
@@ -585,20 +739,24 @@ function SessionContinuationPanel({
 
 function MemoryPreviewPanel({
   preview,
-  error
+  error,
 }: {
   preview: SubmittedPreview | null;
   error: string | null;
 }) {
   if (error) {
-    return <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>;
+    return (
+      <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+        {error}
+      </div>
+    );
   }
 
   if (!preview) {
     return (
       <div className="rounded-md border border-dashed border-stone-300 bg-stone-50 p-4 text-sm text-stone-500">
-        No memory context preview yet. Preview before running when you want to inspect selected and skipped
-        memories.
+        No memory context preview yet. Preview before running when you want to
+        inspect selected and skipped memories.
       </div>
     );
   }
@@ -609,8 +767,12 @@ function MemoryPreviewPanel({
     <div className="rounded-md border border-stone-200 bg-stone-50 p-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="font-semibold text-stone-950">Memory context preview</h3>
-          <p className="mt-1 max-w-md truncate text-xs text-stone-500">{preview.prompt}</p>
+          <h3 className="font-semibold text-stone-950">
+            Memory context preview
+          </h3>
+          <p className="mt-1 max-w-md truncate text-xs text-stone-500">
+            {preview.prompt}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {rows.metrics.map((metric) => (
@@ -628,7 +790,7 @@ function MemoryPreviewPanel({
 
 function PreviewDecisionList({
   label,
-  rows
+  rows,
 }: {
   label: string;
   rows: Array<
@@ -646,18 +808,29 @@ function PreviewDecisionList({
 
   return (
     <div className="mt-3 rounded-md border border-stone-200 bg-white p-3">
-      <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">{label}</div>
+      <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+        {label}
+      </div>
       <div className="mt-2 space-y-2">
         {rows.map((row) => (
-          <div className="min-w-0 text-xs leading-5 text-stone-600" key={`${label}-${row.id}`}>
+          <div
+            className="min-w-0 text-xs leading-5 text-stone-600"
+            key={`${label}-${row.id}`}
+          >
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="font-mono font-semibold text-stone-900">{row.id}</span>
-              {"rank" in row && row.rank ? <Badge>rank {row.rank}</Badge> : null}
+              <span className="font-mono font-semibold text-stone-900">
+                {row.id}
+              </span>
+              {"rank" in row && row.rank ? (
+                <Badge>rank {row.rank}</Badge>
+              ) : null}
               {"score" in row ? <Badge>score {row.score}</Badge> : null}
               {"title" in row ? <Badge tone="blue">{row.title}</Badge> : null}
             </div>
             <div className="mt-1 break-words text-stone-600">
-              {"detail" in row ? <span className="font-mono text-stone-500">{row.detail}: </span> : null}
+              {"detail" in row ? (
+                <span className="font-mono text-stone-500">{row.detail}: </span>
+              ) : null}
               {row.reason}
             </div>
           </div>
@@ -672,7 +845,7 @@ function ContextEnvelopePreview({
   memories,
   onOpenContextChunk,
   onSelectEvent,
-  onSelectMemory
+  onSelectMemory,
 }: {
   events: TimelineEvent[];
   memories: MemoryRecord[];
@@ -694,7 +867,10 @@ function ContextEnvelopePreview({
   return (
     <div className="space-y-3">
       {events.map((event) => (
-        <article className="rounded-md border border-stone-200 bg-white text-sm" key={event.id}>
+        <article
+          className="rounded-md border border-stone-200 bg-white text-sm"
+          key={event.id}
+        >
           <button
             className="block w-full p-4 text-left hover:bg-stone-50"
             onClick={() => onSelectEvent(event)}
@@ -703,11 +879,17 @@ function ContextEnvelopePreview({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Badge tone="blue">{event.category.replaceAll("_", " ")}</Badge>
-                <strong className="truncate text-stone-950">{event.title}</strong>
+                <strong className="truncate text-stone-950">
+                  {event.title}
+                </strong>
               </div>
-              <span className="font-mono text-xs text-stone-400">{formatDateTime(event.createdAt)}</span>
+              <span className="font-mono text-xs text-stone-400">
+                {formatDateTime(event.createdAt)}
+              </span>
             </div>
-            <p className="mt-2 text-stone-600">{event.body || "No event body recorded."}</p>
+            <p className="mt-2 text-stone-600">
+              {event.body || "No event body recorded."}
+            </p>
           </button>
           <div className="px-4 pb-4">
             <ContextMetadata
@@ -727,7 +909,7 @@ function ContextMetadata({
   event,
   selectableMemoryIds,
   onOpenContextChunk,
-  onSelectMemory
+  onSelectMemory,
 }: {
   event: TimelineEvent;
   selectableMemoryIds: Set<string>;
@@ -744,7 +926,10 @@ function ContextMetadata({
         <div className="grid gap-3 lg:grid-cols-3">
           <MetadataBlock label="Selected" value={String(selected.length)} />
           <MetadataBlock label="Skipped" value={String(skipped.length)} />
-          <MetadataBlock label="Limit" value={metadataScalar(metrics["limit"]) ?? "unknown"} />
+          <MetadataBlock
+            label="Limit"
+            value={metadataScalar(metrics["limit"]) ?? "unknown"}
+          />
         </div>
         <RetrievalDecisionList
           label="Selected memory"
@@ -772,10 +957,21 @@ function ContextMetadata({
         <div className="grid gap-3 lg:grid-cols-3">
           <MetadataBlock label="Selected" value={String(selected.length)} />
           <MetadataBlock label="Skipped" value={String(skipped.length)} />
-          <MetadataBlock label="Limit" value={metadataScalar(metrics["limit"]) ?? "unknown"} />
+          <MetadataBlock
+            label="Limit"
+            value={metadataScalar(metrics["limit"]) ?? "unknown"}
+          />
         </div>
-        <RetrievalDecisionList label="Selected context" records={selected} onOpenContextChunk={onOpenContextChunk} />
-        <RetrievalDecisionList label="Skipped context" records={skipped} onOpenContextChunk={onOpenContextChunk} />
+        <RetrievalDecisionList
+          label="Selected context"
+          records={selected}
+          onOpenContextChunk={onOpenContextChunk}
+        />
+        <RetrievalDecisionList
+          label="Skipped context"
+          records={skipped}
+          onOpenContextChunk={onOpenContextChunk}
+        />
       </div>
     );
   }
@@ -785,7 +981,9 @@ function ContextMetadata({
     return (
       <div className="mt-3 flex flex-wrap gap-2">
         {memoryIds.length === 0 ? (
-          <span className="text-xs text-stone-500">No memory IDs recorded.</span>
+          <span className="text-xs text-stone-500">
+            No memory IDs recorded.
+          </span>
         ) : (
           memoryIds.map((id) => (
             <MemoryIdButton
@@ -807,12 +1005,18 @@ function ContextMetadata({
       <div className="mt-3 space-y-3">
         <div className="flex flex-wrap gap-2">
           {chunkIds.length === 0 ? (
-            <span className="text-xs text-stone-500">No context chunk IDs recorded.</span>
+            <span className="text-xs text-stone-500">
+              No context chunk IDs recorded.
+            </span>
           ) : (
             chunkIds.map((id) => <Badge key={id}>{id}</Badge>)
           )}
         </div>
-        <RetrievalDecisionList label="Injected source" records={sources} onOpenContextChunk={onOpenContextChunk} />
+        <RetrievalDecisionList
+          label="Injected source"
+          records={sources}
+          onOpenContextChunk={onOpenContextChunk}
+        />
       </div>
     );
   }
@@ -820,9 +1024,18 @@ function ContextMetadata({
   if (event.category === "compression_result") {
     return (
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
-        <MetadataBlock label="Tokens removed" value={metadataScalar(event.metadata["tokensRemoved"]) ?? "unknown"} />
-        <MetadataBlock label="Project" value={metadataScalar(event.metadata["projectId"]) ?? "unknown"} />
-        <MetadataBlock label="Phase" value={metadataScalar(event.metadata["phase"]) ?? "not recorded"} />
+        <MetadataBlock
+          label="Tokens removed"
+          value={metadataScalar(event.metadata["tokensRemoved"]) ?? "unknown"}
+        />
+        <MetadataBlock
+          label="Project"
+          value={metadataScalar(event.metadata["projectId"]) ?? "unknown"}
+        />
+        <MetadataBlock
+          label="Phase"
+          value={metadataScalar(event.metadata["phase"]) ?? "not recorded"}
+        />
       </div>
     );
   }
@@ -834,7 +1047,7 @@ function CandidateList({
   groups,
   memories,
   onSelectEvent,
-  onSelectMemory
+  onSelectMemory,
 }: {
   groups: CandidateEventGroup[];
   memories: MemoryRecord[];
@@ -855,26 +1068,50 @@ function CandidateList({
       {groups.map((group) => {
         const event = group.primaryEvent;
         const latestEvent = group.events.at(-1) ?? event;
-        const memory = group.ruleId ? memories.find((item) => item.id === group.ruleId) : null;
+        const memory = group.ruleId
+          ? memories.find((item) => item.id === group.ruleId)
+          : null;
 
         return (
-          <article className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm" key={group.id}>
+          <article
+            className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm"
+            key={group.id}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 {group.events.map((item) => (
-                  <Badge key={item.id} tone={item.category === "rule_auto_approved" ? "green" : "amber"}>
+                  <Badge
+                    key={item.id}
+                    tone={
+                      item.category === "rule_auto_approved" ? "green" : "amber"
+                    }
+                  >
                     {item.category.replaceAll("_", " ")}
                   </Badge>
                 ))}
-                {memory ? <Badge tone={memory.status === "approved" ? "green" : "amber"}>{memory.status}</Badge> : null}
+                {memory ? (
+                  <Badge
+                    tone={memory.status === "approved" ? "green" : "amber"}
+                  >
+                    {memory.status}
+                  </Badge>
+                ) : null}
               </div>
-              <span className="font-mono text-xs text-amber-900/70">{formatDateTime(latestEvent.createdAt)}</span>
+              <span className="font-mono text-xs text-amber-900/70">
+                {formatDateTime(latestEvent.createdAt)}
+              </span>
             </div>
-            <p className="mt-3 whitespace-pre-wrap break-words font-medium leading-6 text-stone-950">{event.body}</p>
-            <p className="mt-2 text-stone-700">{metadataScalar(event.metadata["reason"]) ?? "No candidate reason recorded."}</p>
+            <p className="mt-3 whitespace-pre-wrap break-words font-medium leading-6 text-stone-950">
+              {event.body}
+            </p>
+            <p className="mt-2 text-stone-700">
+              {metadataScalar(event.metadata["reason"]) ??
+                "No candidate reason recorded."}
+            </p>
             {group.events.length > 1 ? (
               <p className="mt-2 text-xs text-amber-900/70">
-                Grouped {group.events.length} candidate lifecycle events for one durable rule.
+                Grouped {group.events.length} candidate lifecycle events for one
+                durable rule.
               </p>
             ) : null}
             <div className="mt-3 flex flex-wrap gap-2">
@@ -882,11 +1119,17 @@ function CandidateList({
                 Inspect event
               </Button>
               {memory ? (
-                <Button onClick={() => onSelectMemory(memory.id)} variant="secondary">
+                <Button
+                  onClick={() => onSelectMemory(memory.id)}
+                  variant="secondary"
+                >
                   Inspect memory
                 </Button>
               ) : (
-                <Button disabled title="No durable memory record is loaded for this candidate.">
+                <Button
+                  disabled
+                  title="No durable memory record is loaded for this candidate."
+                >
                   Memory unavailable
                 </Button>
               )}
@@ -905,11 +1148,15 @@ function CompareResultPanel({ result }: { result: SessionCompareResult }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-semibold text-stone-950">Compare execution</h2>
-            <p className="mt-1 max-w-3xl break-words text-stone-500">{result.prompt}</p>
+            <p className="mt-1 max-w-3xl break-words text-stone-500">
+              {result.prompt}
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Badge tone={result.summary.responsesDiffer ? "amber" : "green"}>
-              {result.summary.responsesDiffer ? "responses differ" : "same response"}
+              {result.summary.responsesDiffer
+                ? "responses differ"
+                : "same response"}
             </Badge>
             <Badge>{result.adapter}</Badge>
           </div>
@@ -946,7 +1193,7 @@ function CompareRunCard({
   fileChangeArtifacts,
   itemCount,
   candidateCount,
-  tone
+  tone,
 }: {
   label: string;
   sessionId: string;
@@ -961,7 +1208,9 @@ function CompareRunCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Badge tone={tone}>{label}</Badge>
-          <span className="truncate font-mono text-xs text-stone-500">{sessionId}</span>
+          <span className="truncate font-mono text-xs text-stone-500">
+            {sessionId}
+          </span>
         </div>
         <div className="flex flex-wrap gap-2">
           <Badge>{itemCount} items</Badge>
@@ -976,7 +1225,11 @@ function CompareRunCard({
   );
 }
 
-function FileChangeArtifactList({ artifacts = [] }: { artifacts: FileChangeArtifact[] | undefined }) {
+function FileChangeArtifactList({
+  artifacts = [],
+}: {
+  artifacts: FileChangeArtifact[] | undefined;
+}) {
   const files = artifacts.flatMap((artifact) => artifact.files);
   if (files.length === 0) {
     return (
@@ -990,7 +1243,9 @@ function FileChangeArtifactList({ artifacts = [] }: { artifacts: FileChangeArtif
     <div className="mt-4 space-y-3">
       <div className="flex flex-wrap gap-2">
         <Badge tone="blue">{files.length} changed files</Badge>
-        <Badge>{files.reduce((sum, file) => sum + file.hunks.length, 0)} hunks</Badge>
+        <Badge>
+          {files.reduce((sum, file) => sum + file.hunks.length, 0)} hunks
+        </Badge>
       </div>
       {files.map((file, index) => (
         <FileChangeCard key={`${file.path}-${index}`} file={file} />
@@ -1004,22 +1259,36 @@ function FileChangeCard({ file }: { file: FileChangeArtifactFile }) {
     <div className="overflow-hidden rounded-md border border-stone-200 bg-stone-50">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-white px-3 py-2">
         <div className="min-w-0">
-          <div className="truncate font-mono text-xs font-semibold text-stone-800">{file.path}</div>
-          {file.statusMessage ? <div className="mt-1 text-xs text-stone-500">{file.statusMessage}</div> : null}
+          <div className="truncate font-mono text-xs font-semibold text-stone-800">
+            {file.path}
+          </div>
+          {file.statusMessage ? (
+            <div className="mt-1 text-xs text-stone-500">
+              {file.statusMessage}
+            </div>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Badge tone={file.captureStatus === "captured" ? "green" : "amber"}>{file.captureStatus}</Badge>
+          <Badge tone={file.captureStatus === "captured" ? "green" : "amber"}>
+            {file.captureStatus}
+          </Badge>
           <Badge>{file.changeKind}</Badge>
         </div>
       </div>
       {file.hunks.length === 0 ? (
-        <div className="px-3 py-3 text-xs text-stone-500">No hunk data available.</div>
+        <div className="px-3 py-3 text-xs text-stone-500">
+          No hunk data available.
+        </div>
       ) : (
         <div className="max-h-96 overflow-auto">
           {file.hunks.map((hunk, index) => (
-            <div key={index} className="border-b border-stone-200 last:border-b-0">
+            <div
+              key={index}
+              className="border-b border-stone-200 last:border-b-0"
+            >
               <div className="bg-stone-100 px-3 py-1 font-mono text-[11px] text-stone-500">
-                @@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@
+                @@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},
+                {hunk.newLines} @@
                 {hunk.heading ? ` ${hunk.heading}` : ""}
               </div>
               <div className="font-mono text-[11px] leading-5">
@@ -1044,11 +1313,19 @@ function DiffLine({ line }: { line: FileChangeLine }) {
         ? "bg-rose-50 text-rose-900"
         : "bg-white text-stone-700";
   return (
-    <div className={`grid grid-cols-[3.5rem_3.5rem_1rem_minmax(0,1fr)] gap-2 px-3 ${tone}`}>
-      <span className="select-none text-right text-stone-400">{line.oldLine ?? ""}</span>
-      <span className="select-none text-right text-stone-400">{line.newLine ?? ""}</span>
+    <div
+      className={`grid grid-cols-[3.5rem_3.5rem_1rem_minmax(0,1fr)] gap-2 px-3 ${tone}`}
+    >
+      <span className="select-none text-right text-stone-400">
+        {line.oldLine ?? ""}
+      </span>
+      <span className="select-none text-right text-stone-400">
+        {line.newLine ?? ""}
+      </span>
       <span className="select-none">{prefix}</span>
-      <span className="whitespace-pre-wrap break-words">{line.content || " "}</span>
+      <span className="whitespace-pre-wrap break-words">
+        {line.content || " "}
+      </span>
     </div>
   );
 }
@@ -1062,8 +1339,12 @@ function PreviewEmpty({ title, body }: { title: string; body: string }) {
   );
 }
 
-function compareButtonTitle(artifact: SessionExecutionArtifact | null, canCompare: boolean): string {
-  if (canCompare) return "Run this prompt with and without Signal Recycler memory.";
+function compareButtonTitle(
+  artifact: SessionExecutionArtifact | null,
+  canCompare: boolean,
+): string {
+  if (canCompare)
+    return "Run this prompt with and without Signal Recycler memory.";
   if (!artifact) return "Compare requires a recorded user prompt.";
   return "Compare requires a mock or Codex CLI owned-session adapter.";
 }
@@ -1071,8 +1352,12 @@ function compareButtonTitle(artifact: SessionExecutionArtifact | null, canCompar
 function MetadataBlock({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-md border border-stone-200 bg-stone-50 p-3">
-      <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">{label}</div>
-      <div className="mt-1 truncate font-mono text-sm text-stone-900">{value}</div>
+      <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+        {label}
+      </div>
+      <div className="mt-1 truncate font-mono text-sm text-stone-900">
+        {value}
+      </div>
     </div>
   );
 }
@@ -1082,7 +1367,7 @@ function RetrievalDecisionList({
   records,
   selectableMemoryIds,
   onOpenContextChunk,
-  onSelectMemory
+  onSelectMemory,
 }: {
   label: string;
   records: Array<Record<string, unknown>>;
@@ -1094,19 +1379,28 @@ function RetrievalDecisionList({
 
   return (
     <div className="rounded-md border border-stone-200 bg-stone-50 p-3">
-      <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">{label}</div>
+      <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+        {label}
+      </div>
       <div className="mt-2 space-y-2">
         {records.map((record, index) => (
-          <div className="min-w-0 text-xs leading-5 text-stone-600" key={`${label}-${index}`}>
+          <div
+            className="min-w-0 text-xs leading-5 text-stone-600"
+            key={`${label}-${index}`}
+          >
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               {(() => {
-                const contextChunkId = metadataScalar(record["chunkId"]) ?? metadataScalar(record["id"]);
+                const contextChunkId =
+                  metadataScalar(record["chunkId"]) ??
+                  metadataScalar(record["id"]);
                 const memoryId = metadataScalar(record["memoryId"]);
                 if (memoryId) {
                   return (
                     <MemoryIdButton
                       memoryId={memoryId}
-                      selectable={Boolean(selectableMemoryIds?.has(memoryId) && onSelectMemory)}
+                      selectable={Boolean(
+                        selectableMemoryIds?.has(memoryId) && onSelectMemory,
+                      )}
                       onSelectMemory={onSelectMemory ?? (() => undefined)}
                     />
                   );
@@ -1128,23 +1422,39 @@ function RetrievalDecisionList({
                   </span>
                 );
               })()}
-              {metadataScalar(record["rank"]) ? <Badge>rank {metadataScalar(record["rank"])}</Badge> : null}
-              {metadataScalar(record["score"]) ? <Badge>score {metadataScalar(record["score"])}</Badge> : null}
-              {metadataScalar(record["reason"]) ? <Badge tone="amber">{metadataScalar(record["reason"])}</Badge> : null}
+              {metadataScalar(record["rank"]) ? (
+                <Badge>rank {metadataScalar(record["rank"])}</Badge>
+              ) : null}
+              {metadataScalar(record["score"]) ? (
+                <Badge>score {metadataScalar(record["score"])}</Badge>
+              ) : null}
+              {metadataScalar(record["reason"]) ? (
+                <Badge tone="amber">{metadataScalar(record["reason"])}</Badge>
+              ) : null}
             </div>
-            {metadataScalar(record["category"]) || metadataScalar(record["memoryType"]) ? (
+            {metadataScalar(record["category"]) ||
+            metadataScalar(record["memoryType"]) ? (
               <div className="mt-1 font-mono text-stone-500">
-                {[metadataScalar(record["category"]), metadataScalar(record["memoryType"])]
+                {[
+                  metadataScalar(record["category"]),
+                  metadataScalar(record["memoryType"]),
+                ]
                   .filter(Boolean)
                   .join(" / ")}
               </div>
             ) : null}
             {metadataScalar(record["path"]) ? (
               <div className="mt-1 font-mono text-stone-500">
-                {metadataScalar(record["sourceType"]) ? `${metadataScalar(record["sourceType"])} / ` : null}
+                {metadataScalar(record["sourceType"])
+                  ? `${metadataScalar(record["sourceType"])} / `
+                  : null}
                 {metadataScalar(record["path"])}
-                {metadataScalar(record["lineStart"]) ? `:${metadataScalar(record["lineStart"])}` : null}
-                {metadataScalar(record["lineEnd"]) ? `-${metadataScalar(record["lineEnd"])}` : null}
+                {metadataScalar(record["lineStart"])
+                  ? `:${metadataScalar(record["lineStart"])}`
+                  : null}
+                {metadataScalar(record["lineEnd"])
+                  ? `-${metadataScalar(record["lineEnd"])}`
+                  : null}
               </div>
             ) : null}
           </div>
@@ -1157,7 +1467,7 @@ function RetrievalDecisionList({
 function MemoryIdButton({
   memoryId,
   selectable,
-  onSelectMemory
+  onSelectMemory,
 }: {
   memoryId: string;
   selectable: boolean;
@@ -1179,34 +1489,47 @@ function MemoryIdButton({
   );
 }
 
-function statusTone(status: NonNullable<ReturnType<typeof summarizeSession>>["status"]): BadgeTone {
+function statusTone(
+  status: NonNullable<ReturnType<typeof summarizeSession>>["status"],
+): BadgeTone {
   if (status === "failed") return "red";
   if (status === "needs_review") return "amber";
   if (status === "running") return "blue";
   return "green";
 }
 
-function sdkLifecycleLabel(lifecycle: ReturnType<typeof summarizeSdkSession>["lifecycle"]): string {
+function sdkLifecycleLabel(
+  lifecycle: ReturnType<typeof summarizeSdkSession>["lifecycle"],
+): string {
   if (lifecycle === "new_thread") return "new thread";
   if (lifecycle === "resumed_thread") return "resumed thread";
   return "not recorded";
 }
 
 function metadataRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }
 
 function metadataRecords(value: unknown): Array<Record<string, unknown>> {
-  return Array.isArray(value) ? value.map(metadataRecord).filter((record) => Object.keys(record).length > 0) : [];
+  return Array.isArray(value)
+    ? value
+        .map(metadataRecord)
+        .filter((record) => Object.keys(record).length > 0)
+    : [];
 }
 
 function metadataStrings(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
 }
 
 function metadataScalar(value: unknown): string | null {
   if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (typeof value === "number" || typeof value === "boolean")
+    return String(value);
   return null;
 }
 
