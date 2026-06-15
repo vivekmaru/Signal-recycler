@@ -109,11 +109,24 @@ export function SessionDetailView({
   const selectedEvent = events.find((event) => event.id === selectedEventId) ?? null;
   const selectedMemory = memories.find((memory) => memory.id === selectedMemoryId) ?? null;
   const selectedMemoryIdForAudit = inspectorMode === "memory" ? (selectedMemory?.id ?? null) : null;
-  const retrievalEvents = events.filter((event) => event.category === "memory_retrieval" || event.category === "context_retrieval");
-  const injectionEvents = events.filter((event) => event.category === "memory_injection");
-  const contextEvents = events.filter((event) => contextCategories.has(event.category));
-  const candidateGroups = groupCandidateEvents(events);
-  const candidateEventCount = candidateGroups.reduce((count, group) => count + group.events.length, 0);
+  // ⚡ Bolt: Memoize expensive dashboard metrics calculations to prevent redundant O(N) evaluation on frequent polling ticks.
+  const retrievalEvents = useMemo(
+    () => events.filter((event) => event.category === "memory_retrieval" || event.category === "context_retrieval"),
+    [events]
+  );
+  const injectionEvents = useMemo(
+    () => events.filter((event) => event.category === "memory_injection"),
+    [events]
+  );
+  const contextEvents = useMemo(
+    () => events.filter((event) => contextCategories.has(event.category)),
+    [events]
+  );
+  const candidateGroups = useMemo(() => groupCandidateEvents(events), [events]);
+  const candidateEventCount = useMemo(
+    () => candidateGroups.reduce((count, group) => count + group.events.length, 0),
+    [candidateGroups]
+  );
   const executionArtifact = useMemo(() => sessionExecutionArtifactFromEvents(events), [events]);
   const canReplay = Boolean(executionArtifact);
   const canCompare = compareAdapterSupported(executionArtifact?.adapter ?? null, defaultAdapter);
