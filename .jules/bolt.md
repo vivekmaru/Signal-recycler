@@ -12,3 +12,7 @@
 ## 2024-05-23 - Avoid SQLite TEMP B-TREE in ORDER BY queries
 **Learning:** SQLite uses expensive temporary B-trees to sort query results when there is an `ORDER BY` clause that is not fully covered by an index. For example, `SELECT * FROM memory_usages WHERE memory_id = ? ORDER BY injected_at DESC, id DESC` requires an index on `(memory_id, injected_at DESC, id DESC)` rather than just `(memory_id, injected_at DESC)`. Similarly, even a simple `SELECT * FROM sessions ORDER BY created_at DESC` needs an index on `(created_at DESC)`.
 **Action:** Always verify `EXPLAIN QUERY PLAN` for queries with `ORDER BY` and ensure the exact column order (and sort direction) matches an index to avoid `USE TEMP B-TREE FOR ORDER BY`.
+
+## 2024-05-24 - Unmemoized Derived State in React Dashboards
+**Learning:** React components that render large, frequently polled arrays (like events and sessions) are susceptible to massive lag if O(N) array calculations (like `filter`, `find`, `reduce`) are run unconditionally on every render loop. When view state changes (e.g. changing tabs or selecting a new item), the application may freeze as it iterates through thousands of elements.
+**Action:** When implementing dashboard metrics or detail views, always wrap array traversals, derivations, and mappings in `useMemo` hooks, keeping the array elements in the dependency array to ensure they only rebuild when new data actually arrives. Ensure explanations are left via comments to denote the purpose of the optimization.
