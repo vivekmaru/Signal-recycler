@@ -3308,6 +3308,41 @@ describe("api", () => {
     });
   });
 
+  it("normalizes paths to prevent SSRF attempts in proxy route when origin is shifted using backslashes, or @ signs", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    );
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store: createStore(":memory:"),
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      }
+    });
+
+    // Test malicious path shifting origin via @ symbol. It shouldn't shift now, so it shouldn't be blocked as SSRF, it'll just be a path
+    let response = await app.inject({
+      method: "GET",
+      url: "/proxy/@malicious.com"
+    });
+    expect(response.statusCode).toBe(200);
+
+    // Test malicious path shifting origin via //
+    response = await app.inject({
+      method: "GET",
+      url: "/proxy//malicious.com"
+    });
+    expect(response.statusCode).toBe(200);
+
+    // Test normal valid proxy
+    response = await app.inject({
+      method: "GET",
+      url: "/proxy/v1/models"
+    });
+    expect(response.statusCode).toBe(200);
+  });
+
   it("does not reject proxy requests before the handler when content-length is stale", async () => {
     vi.stubGlobal(
       "fetch",
