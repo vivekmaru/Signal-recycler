@@ -43,7 +43,8 @@ export function MemoryView({
           if (filter === "superseded") return Boolean(memory.supersededBy);
           return memory.status === filter && !memory.supersededBy;
         })
-        .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt)),
+        // ⚡ Bolt: Avoid Date.parse() in hot .sort() loop. ISO-8601 strings sort lexicographically.
+        .sort((left, right) => (right.updatedAt > left.updatedAt ? 1 : right.updatedAt < left.updatedAt ? -1 : 0)),
     [filter, memories]
   );
   const selected = visible.find((memory) => memory.id === selectedId) ?? visible[0] ?? null;

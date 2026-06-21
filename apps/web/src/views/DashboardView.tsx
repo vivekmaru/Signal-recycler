@@ -31,17 +31,20 @@ export function DashboardView({
   onOpenMemory: () => void;
 }) {
   const metrics = buildDashboardMetrics({ sessions, events, eventsBySession, memories });
+  // ⚡ Bolt: Avoid Date.parse() in hot .sort() loop. ISO-8601 strings sort lexicographically.
   const recentSessions = [...sessions]
-    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+    .sort((left, right) => (right.createdAt > left.createdAt ? 1 : right.createdAt < left.createdAt ? -1 : 0))
     .slice(0, 5)
     .map((session) => summarizeSession(session, eventsBySession.get(session.id) ?? [], memories));
+  // ⚡ Bolt: Avoid Date.parse() in hot .sort() loop. ISO-8601 strings sort lexicographically.
   const pendingMemories = memories
     .filter((memory) => memory.status === "pending")
-    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+    .sort((left, right) => (right.createdAt > left.createdAt ? 1 : right.createdAt < left.createdAt ? -1 : 0))
     .slice(0, 4);
+  // ⚡ Bolt: Avoid Date.parse() in hot .sort() loop. ISO-8601 strings sort lexicographically.
   const contextEvents = events
     .filter((event) => contextCategories.has(event.category))
-    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+    .sort((left, right) => (right.createdAt > left.createdAt ? 1 : right.createdAt < left.createdAt ? -1 : 0))
     .slice(0, 6);
 
   return (
