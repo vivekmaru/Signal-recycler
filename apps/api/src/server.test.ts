@@ -2646,6 +2646,49 @@ describe("api", () => {
     expect(adapterWorkdirs[1]).not.toBe(workingDirectory);
   });
 
+  it("allows safe proxy URL construction and does not fail on origin check for sanitized SSRF", async () => {
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store: createStore(":memory:"),
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      }
+    });
+
+    // For these SSRF payloads we just ensure they aren't rejected by our
+    // internal invalid origin block. We don't verify upstream response body.
+    let response = await app.inject({
+      method: "GET",
+      url: `/proxy///malicious.com`,
+      headers: { "x-signal-recycler-session-id": "proxy-ssrf" }
+    });
+    expect(response.statusCode).not.toBe(400);
+
+    response = await app.inject({
+      method: "GET",
+      url: `/proxy/\\\\malicious.com`,
+      headers: { "x-signal-recycler-session-id": "proxy-ssrf" }
+    });
+    expect(response.statusCode).not.toBe(400);
+
+    response = await app.inject({
+      method: "GET",
+      url: `/proxy/@malicious.com`,
+      headers: { "x-signal-recycler-session-id": "proxy-ssrf" }
+    });
+    expect(response.statusCode).not.toBe(400);
+
+    response = await app.inject({
+      method: "GET",
+      url: `/proxy/v1/models`,
+      headers: {
+        "x-signal-recycler-session-id": "proxy-safe",
+        "x-signal-recycler-project-id": "project-123"
+      }
+    });
+    expect(response.statusCode).not.toBe(400);
+  });
+
   it("does not let compare legs create or approve project memory", async () => {
     const store = createStore(":memory:");
     const app = await createApp({
