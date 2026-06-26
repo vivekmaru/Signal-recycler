@@ -3937,6 +3937,33 @@ describe("api", () => {
     expect(store.getRule(memory.id)?.lastUsedAt).toBeNull();
   });
 
+  it("safely sanitizes proxy URLs to prevent SSRF via authority shifts", async () => {
+    const store = createStore(":memory:");
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store,
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      }
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: URL | string) => new Response(JSON.stringify({ url: url.toString() }), { status: 200 }))
+    );
+
+    const checkUrl = async (tail: string, expectedUpstream: string) => {
+      const response = await app.inject({ method: "GET", url: `/proxy${tail}` });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ url: expectedUpstream });
+    };
+
+    await checkUrl("/@malicious.com", "https://api.openai.com/@malicious.com");
+    await checkUrl("//malicious.com", "https://api.openai.com/malicious.com");
+    await checkUrl("/\\\\malicious.com", "https://api.openai.com/malicious.com");
+    await checkUrl("/?@malicious.com", "https://api.openai.com/?@malicious.com");
+  });
+
   it("does not record proxy memory usage for requests without an injected body", async () => {
     vi.stubGlobal(
       "fetch",
