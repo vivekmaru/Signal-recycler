@@ -12,3 +12,7 @@
 ## 2024-05-23 - Avoid SQLite TEMP B-TREE in ORDER BY queries
 **Learning:** SQLite uses expensive temporary B-trees to sort query results when there is an `ORDER BY` clause that is not fully covered by an index. For example, `SELECT * FROM memory_usages WHERE memory_id = ? ORDER BY injected_at DESC, id DESC` requires an index on `(memory_id, injected_at DESC, id DESC)` rather than just `(memory_id, injected_at DESC)`. Similarly, even a simple `SELECT * FROM sessions ORDER BY created_at DESC` needs an index on `(created_at DESC)`.
 **Action:** Always verify `EXPLAIN QUERY PLAN` for queries with `ORDER BY` and ensure the exact column order (and sort direction) matches an index to avoid `USE TEMP B-TREE FOR ORDER BY`.
+
+## 2024-06-27 - [Replace Date.parse in sort with direct string comparison for ISO timestamps]
+**Learning:** Using `Date.parse()` inside `.sort()` functions (e.g. `Date.parse(a.createdAt) - Date.parse(b.createdAt)`) for ISO-8601 strings creates a performance bottleneck in client-side logic, as it re-evaluates string parsing multiple times (O(N log N)). Since ISO-8601 strings are lexicographically sortable, direct string comparison (e.g., `<` or `>`) can be used to dramatically reduce overhead and speed up rendering cycles for array transformations.
+**Action:** Use fast direct string comparison operators for ISO-8601 strings during sorts on large arrays or frequently re-evaluated arrays instead of parsing them into dates.
