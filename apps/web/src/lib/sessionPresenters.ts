@@ -9,7 +9,8 @@ export function summarizeSession(
 ): SessionSummary {
   const sessionEvents = events
     .filter((event) => event.sessionId === session.id)
-    .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
+    // ⚡ Bolt: Use direct string comparison for ISO-8601 timestamps instead of Date.parse() for faster sorting
+    .sort((left, right) => (left.createdAt > right.createdAt ? 1 : left.createdAt < right.createdAt ? -1 : 0));
   const hasError = sessionEvents.some((event) => event.metadata["phase"] === "codex_error" || /failed/i.test(event.title));
   const hasPendingMemory = memories.some(
     (memory) => memory.status === "pending" && memoryBelongsToSession(memory, session.id, sessionEvents)
