@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import type { MemoryRecord } from "@signal-recycler/shared";
-import { approveRule, fetchMemoryAudit, rejectRule, type MemoryAuditResult } from "../api";
+import {
+  approveRule,
+  fetchMemoryAudit,
+  rejectRule,
+  type MemoryAuditResult,
+} from "../api";
 import { Badge, type BadgeTone } from "../components/Badge";
 import { Button } from "../components/Button";
 import { InspectorPanel } from "../components/InspectorPanel";
@@ -12,27 +17,37 @@ import {
   memoryScopeLabel,
   memorySourceLabel,
   memoryStatusLabel,
-  memoryTypeLabel
+  memoryTypeLabel,
 } from "../lib/memoryPresenters";
 import type { InspectorSelection } from "../types";
 
-const filters = ["all", "approved", "pending", "superseded", "rejected"] as const;
+const filters = [
+  "all",
+  "approved",
+  "pending",
+  "superseded",
+  "rejected",
+] as const;
 type MemoryFilter = (typeof filters)[number];
 
 export function MemoryView({
   memories,
-  onChanged
+  onChanged,
 }: {
   memories: MemoryRecord[];
   onChanged: () => Promise<void>;
 }) {
   const [filter, setFilter] = useState<MemoryFilter>("all");
-  const [selectedId, setSelectedId] = useState<string | null>(memories[0]?.id ?? null);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    memories[0]?.id ?? null,
+  );
   const [audit, setAudit] = useState<MemoryAuditResult | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<"approve" | "reject" | null>(null);
+  const [pendingAction, setPendingAction] = useState<
+    "approve" | "reject" | null
+  >(null);
 
   const counts = useMemo(() => countMemoriesByStatus(memories), [memories]);
   const visible = useMemo(
@@ -43,17 +58,29 @@ export function MemoryView({
           if (filter === "superseded") return Boolean(memory.supersededBy);
           return memory.status === filter && !memory.supersededBy;
         })
-        .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt)),
-    [filter, memories]
+        // Optimization: ISO-8601 strings sort lexicographically. Avoid Date.parse()
+        .sort((left, right) =>
+          right.updatedAt > left.updatedAt
+            ? 1
+            : right.updatedAt < left.updatedAt
+              ? -1
+              : 0,
+        ),
+    [filter, memories],
   );
-  const selected = visible.find((memory) => memory.id === selectedId) ?? visible[0] ?? null;
+  const selected =
+    visible.find((memory) => memory.id === selectedId) ?? visible[0] ?? null;
   const selectedIdForAudit = selected?.id ?? null;
-  const actionsDisabled = !selected || pendingAction !== null || Boolean(selected.supersededBy);
-  const selection: InspectorSelection = selected ? { type: "memory", memory: selected } : { type: "empty" };
+  const actionsDisabled =
+    !selected || pendingAction !== null || Boolean(selected.supersededBy);
+  const selection: InspectorSelection = selected
+    ? { type: "memory", memory: selected }
+    : { type: "empty" };
 
   useEffect(() => {
     const nextSelectedId = visible[0]?.id ?? null;
-    if (selectedId && visible.some((memory) => memory.id === selectedId)) return;
+    if (selectedId && visible.some((memory) => memory.id === selectedId))
+      return;
     setSelectedId(nextSelectedId);
   }, [selectedId, visible]);
 
@@ -111,7 +138,9 @@ export function MemoryView({
       <section className="min-w-0 space-y-4 p-6">
         <header className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-xl font-semibold text-stone-950">Memory review</h1>
+            <h1 className="text-xl font-semibold text-stone-950">
+              Memory review
+            </h1>
             <p className="mt-1 text-sm text-stone-500">
               Durable memory records from the local Signal Recycler runtime.
             </p>
@@ -136,7 +165,9 @@ export function MemoryView({
                 type="button"
               >
                 {item}
-                <span className="ml-2 font-mono text-xs opacity-75">{counts[item]}</span>
+                <span className="ml-2 font-mono text-xs opacity-75">
+                  {counts[item]}
+                </span>
               </button>
             ))}
           </div>
@@ -155,7 +186,9 @@ export function MemoryView({
               <span>Last used</span>
             </div>
             {visible.length === 0 ? (
-              <div className="p-6 text-sm text-stone-500">No memory records match the current filter.</div>
+              <div className="p-6 text-sm text-stone-500">
+                No memory records match the current filter.
+              </div>
             ) : (
               <div className="divide-y divide-stone-100">
                 {visible.map((memory) => (
@@ -174,10 +207,17 @@ export function MemoryView({
 
       <aside className="grid min-h-[560px] min-w-0 grid-rows-[minmax(0,1fr)_auto_auto] border-t border-stone-200 xl:border-t-0">
         <InspectorPanel selection={selection} />
-        <MemoryAuditPanel audit={audit} error={auditError} loading={auditLoading} selected={selected} />
+        <MemoryAuditPanel
+          audit={audit}
+          error={auditError}
+          loading={auditLoading}
+          selected={selected}
+        />
         <div className="border-l border-t border-stone-200 bg-white p-3">
           {actionError ? (
-            <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-800">{actionError}</div>
+            <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-800">
+              {actionError}
+            </div>
           ) : null}
           <div className="flex flex-wrap gap-2">
             <Button
@@ -208,7 +248,7 @@ export function MemoryView({
 function MemoryTableRow({
   memory,
   selected,
-  onSelect
+  onSelect,
 }: {
   memory: MemoryRecord;
   selected: boolean;
@@ -223,18 +263,30 @@ function MemoryTableRow({
       type="button"
     >
       <span>
-        <Badge tone={memoryStatusTone(memory)}>{memoryStatusLabel(memory)}</Badge>
+        <Badge tone={memoryStatusTone(memory)}>
+          {memoryStatusLabel(memory)}
+        </Badge>
       </span>
       <span className="min-w-0">
-        <span className="block truncate font-medium text-stone-950">{memory.rule}</span>
-        <span className="mt-1 block truncate font-mono text-xs text-stone-400">{memory.id}</span>
+        <span className="block truncate font-medium text-stone-950">
+          {memory.rule}
+        </span>
+        <span className="mt-1 block truncate font-mono text-xs text-stone-400">
+          {memory.id}
+        </span>
       </span>
       <span>
         <Badge>{memoryTypeLabel(memory)}</Badge>
       </span>
-      <span className="truncate font-mono text-xs text-stone-600">{memoryScopeLabel(memory)}</span>
-      <span className="font-mono text-stone-700">{confidenceValue(memory).toFixed(2)}</span>
-      <span className="truncate text-xs text-stone-600">{memorySourceLabel(memory.source)}</span>
+      <span className="truncate font-mono text-xs text-stone-600">
+        {memoryScopeLabel(memory)}
+      </span>
+      <span className="font-mono text-stone-700">
+        {confidenceValue(memory).toFixed(2)}
+      </span>
+      <span className="truncate text-xs text-stone-600">
+        {memorySourceLabel(memory.source)}
+      </span>
       <span className="font-mono text-xs text-stone-500">
         {memory.lastUsedAt ? formatDateTime(memory.lastUsedAt) : "never"}
       </span>
