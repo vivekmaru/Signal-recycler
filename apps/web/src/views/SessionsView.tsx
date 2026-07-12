@@ -25,7 +25,8 @@ export function SessionsView({
   const summaries = useMemo(
     () =>
       [...sessions]
-        .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+        // ⚡ Bolt: Use direct string comparison for ISO-8601 instead of Date.parse
+        .sort((left, right) => (right.createdAt < left.createdAt ? -1 : right.createdAt > left.createdAt ? 1 : 0))
         .map((session) => summarizeSession(session, eventsBySession.get(session.id) ?? [], memories)),
     [eventsBySession, memories, sessions]
   );
