@@ -74,7 +74,12 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     origin: dashboardCorsOrigins(dashboardUrl)
   });
 
-  app.addHook("onRequest", async (request) => {
+  app.addHook("onRequest", async (request, reply) => {
+    // Add global security headers
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+
     if (!request.url.startsWith("/proxy/")) return;
     for (const key of REQUEST_ENTITY_HEADERS_TO_DROP_BEFORE_PARSE) {
       delete request.raw.headers[key];
