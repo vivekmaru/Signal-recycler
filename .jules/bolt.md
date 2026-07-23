@@ -12,3 +12,7 @@
 ## 2024-05-23 - Avoid SQLite TEMP B-TREE in ORDER BY queries
 **Learning:** SQLite uses expensive temporary B-trees to sort query results when there is an `ORDER BY` clause that is not fully covered by an index. For example, `SELECT * FROM memory_usages WHERE memory_id = ? ORDER BY injected_at DESC, id DESC` requires an index on `(memory_id, injected_at DESC, id DESC)` rather than just `(memory_id, injected_at DESC)`. Similarly, even a simple `SELECT * FROM sessions ORDER BY created_at DESC` needs an index on `(created_at DESC)`.
 **Action:** Always verify `EXPLAIN QUERY PLAN` for queries with `ORDER BY` and ensure the exact column order (and sort direction) matches an index to avoid `USE TEMP B-TREE FOR ORDER BY`.
+
+## 2024-05-24 - Avoid Date.parse for ISO-8601 Timestamp Comparisons in Frontend Components
+**Learning:** React components (like `DashboardView`, `MemoryView`, `SessionsView`) frequently sort arrays of data by timestamp on every render or useMemo re-evaluation. Sorting using `Date.parse()` on ISO-8601 strings causes unnecessary parsing overhead in performance-critical loops.
+**Action:** Always replace `Date.parse(dateString)` inside `.sort()` with standard lexicographical string comparisons (`<` and `>`), as ISO-8601 strings sort exactly the same alphabetically as they do chronologically. This completely eliminates parsing overhead and is orders of magnitude faster.
