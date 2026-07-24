@@ -7,7 +7,7 @@ import { registerDemoRoutes } from "./routes/demo.js";
 import { registerEvalRoutes } from "./routes/evals.js";
 import {
   registerProxyRoutes,
-  REQUEST_ENTITY_HEADERS_TO_DROP_BEFORE_PARSE
+  REQUEST_ENTITY_HEADERS_TO_DROP_BEFORE_PARSE,
 } from "./routes/proxy.js";
 import { registerRuleRoutes } from "./routes/rules.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
@@ -32,16 +32,19 @@ type AppOptions = {
 
 export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const { projectId, workingDirectory } = options;
-  const dashboardUrl = process.env.SIGNAL_RECYCLER_DASHBOARD_URL ?? "http://127.0.0.1:5173";
+  const dashboardUrl =
+    process.env.SIGNAL_RECYCLER_DASHBOARD_URL ?? "http://127.0.0.1:5173";
   const contextIndexStore = createLazyContextIndexStore({
     dbPath: options.contextIndexDbPath ?? options.databasePath ?? ":memory:",
-    ...(options.contextIndexStoreFactory ? { storeFactory: options.contextIndexStoreFactory } : {})
+    ...(options.contextIndexStoreFactory
+      ? { storeFactory: options.contextIndexStoreFactory }
+      : {}),
   });
 
   const app = Fastify({
     logger: process.env.SIGNAL_RECYCLER_LOG_LEVEL
       ? { level: process.env.SIGNAL_RECYCLER_LOG_LEVEL }
-      : false
+      : false,
   });
 
   app.addHook("onClose", async () => {
@@ -49,32 +52,45 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   app.removeContentTypeParser("application/json");
-  app.addContentTypeParser("application/json", { parseAs: "string" }, (request, body, done) => {
-    try {
-      const text = body.toString();
-      if (request.url.startsWith("/proxy/")) {
-        if (text.length === 0) {
-          done(null, undefined);
+  app.addContentTypeParser(
+    "application/json",
+    { parseAs: "string" },
+    (request, body, done) => {
+      try {
+        const text = body.toString();
+        if (request.url.startsWith("/proxy/")) {
+          if (text.length === 0) {
+            done(null, undefined);
+            return;
+          }
+          try {
+            done(null, JSON.parse(text));
+          } catch {
+            done(null, text);
+          }
           return;
         }
-        try {
-          done(null, JSON.parse(text));
-        } catch {
-          done(null, text);
-        }
-        return;
+        done(null, text.length === 0 ? {} : JSON.parse(text));
+      } catch (error) {
+        done(error as Error);
       }
-      done(null, text.length === 0 ? {} : JSON.parse(text));
-    } catch (error) {
-      done(error as Error);
-    }
-  });
+    },
+  );
 
   await app.register(cors, {
-    origin: dashboardCorsOrigins(dashboardUrl)
+    origin: dashboardCorsOrigins(dashboardUrl),
   });
 
-  app.addHook("onRequest", async (request) => {
+  app.addHook("onRequest", async (request, reply) => {
+    // 🛡️ Sentinel: Global security headers for defense-in-depth against
+    // MIME-sniffing, clickjacking, and downgrade attacks.
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header(
+      "Strict-Transport-Security",
+      "max-age=31536000; includeSubDomains",
+    );
+
     if (!request.url.startsWith("/proxy/")) return;
     for (const key of REQUEST_ENTITY_HEADERS_TO_DROP_BEFORE_PARSE) {
       delete request.raw.headers[key];
@@ -89,14 +105,19 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       projectId,
       workingDirectory,
       workingDirectoryBasename: path.basename(workingDirectory),
-      availableAdapters: options.agentAdapterRegistry?.listAvailable() ?? ["default", "mock", "codex_sdk"],
-      defaultAdapter: options.agentAdapterRegistry?.defaultAdapterId() ?? "codex_sdk",
+      availableAdapters: options.agentAdapterRegistry?.listAvailable() ?? [
+        "default",
+        "mock",
+        "codex_sdk",
+      ],
+      defaultAdapter:
+        options.agentAdapterRegistry?.defaultAdapterId() ?? "codex_sdk",
       dashboardUrl,
       database: {
         basename: databasePath ? path.basename(databasePath) : null,
-        isSmoke: databasePath.includes("smoke")
+        isSmoke: databasePath.includes("smoke"),
       },
-      contextIndex: contextIndexReadiness()
+      contextIndex: contextIndexReadiness(),
     };
   });
 
@@ -104,12 +125,14 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   await registerDemoRoutes(app, options);
   await registerRuleRoutes(app, options);
   await registerEvalRoutes(app, {
-    evalReportDir: options.evalReportDir ?? path.join(workingDirectory, ".signal-recycler/evals")
+    evalReportDir:
+      options.evalReportDir ??
+      path.join(workingDirectory, ".signal-recycler/evals"),
   });
   await registerContextIndexRoutes(app, {
     projectId,
     workingDirectory,
-    contextIndexStore
+    contextIndexStore,
   });
   await registerProxyRoutes(app, options);
 
@@ -121,7 +144,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       return {
         available: true,
         status: "available",
-        error: null
+        error: null,
       };
     }
 
@@ -129,8 +152,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       available: false,
       status: "unavailable",
       error: {
-        message: readiness.error.message
-      }
+        message: readiness.error.message,
+      },
     };
   }
 }
@@ -140,8 +163,8 @@ function dashboardCorsOrigins(dashboardUrl: string): string[] {
     new Set([
       normalizeCorsOrigin(dashboardUrl),
       "http://127.0.0.1:5173",
-      "http://localhost:5173"
-    ])
+      "http://localhost:5173",
+    ]),
   );
 }
 
