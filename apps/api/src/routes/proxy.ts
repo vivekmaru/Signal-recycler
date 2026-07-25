@@ -17,10 +17,11 @@ export type RouteOptions = {
 
 export async function registerProxyRoutes(
   app: FastifyInstance,
-  options: RouteOptions
+  options: RouteOptions,
 ): Promise<void> {
   app.all("/proxy/*", async (request, reply) => {
-    const sessionId = request.headers["x-signal-recycler-session-id"]?.toString() ?? "proxy";
+    const sessionId =
+      request.headers["x-signal-recycler-session-id"]?.toString() ?? "proxy";
     const rules = options.store.listApprovedRules(options.projectId);
     const tail = request.url.replace(/^\/proxy/, "");
     const upstreamBaseUrl =
@@ -30,15 +31,21 @@ export async function registerProxyRoutes(
     let upstreamUrl: string;
     try {
       const parsedBase = new URL(upstreamBaseUrl);
-      const rawUrl = `${upstreamBaseUrl.replace(/\/$/, "")}${tail}`;
-      const parsedUrl = new URL(rawUrl);
+      const normalizedTail = tail.startsWith("/") ? tail.slice(1) : tail;
+      const parsedUrl = new URL(normalizedTail, parsedBase);
       if (parsedUrl.origin !== parsedBase.origin) {
-        request.log.warn({ tail, upstreamBaseUrl }, "SSRF attempt blocked: origin mismatch");
+        request.log.warn(
+          { tail, upstreamBaseUrl },
+          "SSRF attempt blocked: origin mismatch",
+        );
         return reply.code(400).send({ error: "Invalid proxy URL" });
       }
       upstreamUrl = parsedUrl.toString();
-    } catch {
-      request.log.warn({ tail, upstreamBaseUrl }, "SSRF attempt blocked: invalid URL");
+    } catch (err) {
+      request.log.warn(
+        { tail, upstreamBaseUrl, err },
+        "SSRF attempt blocked: invalid URL",
+      );
       return reply.code(400).send({ error: "Invalid proxy URL" });
     }
 
@@ -47,11 +54,16 @@ export async function registerProxyRoutes(
 
     let rawBody = request.body;
     const proxyContext = analyzeProxyRequestContext(rawBody);
-    const internalSignalRecyclerRequest = proxyContext.internalSignalRecyclerRequest;
+    const internalSignalRecyclerRequest =
+      proxyContext.internalSignalRecyclerRequest;
     let charsRemoved = 0;
     let tokensRemoved = 0;
     let compressions = 0;
-    if (rawBody && request.method === "POST" && !internalSignalRecyclerRequest) {
+    if (
+      rawBody &&
+      request.method === "POST" &&
+      !internalSignalRecyclerRequest
+    ) {
       const { body: compressed, result } = compressRequestBody(rawBody);
       if (result && result.charsRemoved > 0) {
         rawBody = compressed;
@@ -67,22 +79,26 @@ export async function registerProxyRoutes(
             projectId: options.projectId,
             charsRemoved: result.charsRemoved,
             tokensRemoved: result.tokensRemoved,
-            compressions: result.compressions
-          }
+            compressions: result.compressions,
+          },
         });
       }
     }
 
     const proxyContextAfterCompression =
-      rawBody === request.body ? proxyContext : analyzeProxyRequestContext(rawBody);
+      rawBody === request.body
+        ? proxyContext
+        : analyzeProxyRequestContext(rawBody);
     const retrievalQuery = proxyContextAfterCompression.query;
     const retrieval =
-      !internalSignalRecyclerRequest && rules.length > 0 && retrievalQuery.length > 0
+      !internalSignalRecyclerRequest &&
+      rules.length > 0 &&
+      retrievalQuery.length > 0
         ? retrieveRelevantMemories({
             store: options.store,
             projectId: options.projectId,
             query: retrievalQuery,
-            limit: 5
+            limit: 5,
           })
         : null;
     if (retrieval) {
@@ -90,16 +106,20 @@ export async function registerProxyRoutes(
         sessionId,
         category: "memory_retrieval",
         title: `Retrieved ${retrieval.metrics.selectedMemories} of ${retrieval.metrics.approvedMemories} approved memories`,
-        body: buildMemoryRetrievalSummary(retrieval.metrics.selectedMemories, retrieval.metrics.skippedMemories),
+        body: buildMemoryRetrievalSummary(
+          retrieval.metrics.selectedMemories,
+          retrieval.metrics.skippedMemories,
+        ),
         metadata: {
           projectId: options.projectId,
           query: retrieval.query,
           querySource: proxyContextAfterCompression.querySource,
-          strippedPlaybookBlocks: proxyContextAfterCompression.strippedPlaybookBlocks,
+          strippedPlaybookBlocks:
+            proxyContextAfterCompression.strippedPlaybookBlocks,
           selected: retrieval.selected,
           skipped: retrieval.skipped,
-          metrics: retrieval.metrics
-        }
+          metrics: retrieval.metrics,
+        },
       });
     }
 
@@ -126,7 +146,7 @@ export async function registerProxyRoutes(
         compressions,
         tokensRemoved,
         injectedRules,
-        internalSignalRecyclerRequest
+        internalSignalRecyclerRequest,
       }),
       metadata: {
         projectId: options.projectId,
@@ -142,19 +162,21 @@ export async function registerProxyRoutes(
         injectedRules,
         internalSignalRecyclerRequest,
         querySource: proxyContextAfterCompression.querySource,
-        strippedPlaybookBlocks: proxyContextAfterCompression.strippedPlaybookBlocks,
+        strippedPlaybookBlocks:
+          proxyContextAfterCompression.strippedPlaybookBlocks,
         ruleIds: injection.injected ? selectedRules.map((r) => r.id) : [],
         retrieval: retrieval
           ? {
               query: retrieval.query,
               querySource: proxyContextAfterCompression.querySource,
-              strippedPlaybookBlocks: proxyContextAfterCompression.strippedPlaybookBlocks,
+              strippedPlaybookBlocks:
+                proxyContextAfterCompression.strippedPlaybookBlocks,
               selected: retrieval.selected,
               skipped: retrieval.skipped,
-              metrics: retrieval.metrics
+              metrics: retrieval.metrics,
             }
-          : null
-      }
+          : null,
+      },
     });
     const headers = new Headers();
     for (const [key, value] of Object.entries(request.headers)) {
@@ -190,13 +212,14 @@ export async function registerProxyRoutes(
               ? {
                   query: retrieval.query,
                   querySource: proxyContextAfterCompression.querySource,
-                  strippedPlaybookBlocks: proxyContextAfterCompression.strippedPlaybookBlocks,
+                  strippedPlaybookBlocks:
+                    proxyContextAfterCompression.strippedPlaybookBlocks,
                   selected: retrieval.selected,
                   skipped: retrieval.skipped,
-                  metrics: retrieval.metrics
+                  metrics: retrieval.metrics,
                 }
-              : null
-          }
+              : null,
+          },
         });
       } catch (error) {
         request.log.warn(
@@ -204,9 +227,9 @@ export async function registerProxyRoutes(
             err: error,
             projectId: options.projectId,
             sessionId,
-            path: tail
+            path: tail,
           },
-          "Memory injection audit failed after upstream proxy response"
+          "Memory injection audit failed after upstream proxy response",
         );
       }
     }
@@ -219,7 +242,10 @@ export async function registerProxyRoutes(
   });
 }
 
-function buildMemoryRetrievalSummary(selected: number, skipped: number): string {
+function buildMemoryRetrievalSummary(
+  selected: number,
+  skipped: number,
+): string {
   return `Selected ${selected} approved memor${selected === 1 ? "y" : "ies"}; skipped ${skipped}.`;
 }
 
@@ -262,7 +288,7 @@ function buildProxyRequestSummary(input: {
     const delta = input.finalSize - input.originalSize;
     const sign = delta >= 0 ? "+" : "";
     lines.push(
-      `Payload: ${input.originalSize.toLocaleString()} → ${input.finalSize.toLocaleString()} chars (${sign}${delta.toLocaleString()})`
+      `Payload: ${input.originalSize.toLocaleString()} → ${input.finalSize.toLocaleString()} chars (${sign}${delta.toLocaleString()})`,
     );
   }
   if (input.originalItems > 0 || input.finalItems > 0) {
@@ -270,12 +296,12 @@ function buildProxyRequestSummary(input: {
   }
   if (input.compressions > 0) {
     lines.push(
-      `Compressed ${input.compressions} noisy output${input.compressions === 1 ? "" : "s"} (≈${input.tokensRemoved.toLocaleString()} tokens)`
+      `Compressed ${input.compressions} noisy output${input.compressions === 1 ? "" : "s"} (≈${input.tokensRemoved.toLocaleString()} tokens)`,
     );
   }
   if (input.injectedRules > 0) {
     lines.push(
-      `Injected ${input.injectedRules} approved playbook rule${input.injectedRules === 1 ? "" : "s"}`
+      `Injected ${input.injectedRules} approved playbook rule${input.injectedRules === 1 ? "" : "s"}`,
     );
   }
   if (input.compressions === 0 && input.injectedRules === 0) {
@@ -286,7 +312,7 @@ function buildProxyRequestSummary(input: {
 
 function injectProxyBody(
   body: unknown,
-  rules: ReturnType<SignalRecyclerStore["listApprovedRules"]>
+  rules: ReturnType<SignalRecyclerStore["listApprovedRules"]>,
 ): { body: unknown; injected: boolean } {
   if (typeof body === "string") {
     try {
@@ -314,15 +340,18 @@ function shouldDropRequestHeader(key: string): boolean {
 }
 
 function shouldDropResponseHeader(key: string): boolean {
-  return ["connection", "content-length", "content-encoding", "transfer-encoding"].includes(
-    key.toLowerCase()
-  );
+  return [
+    "connection",
+    "content-length",
+    "content-encoding",
+    "transfer-encoding",
+  ].includes(key.toLowerCase());
 }
 
 export const REQUEST_ENTITY_HEADERS_TO_DROP_BEFORE_PARSE = [
   "content-length",
   "content-encoding",
-  "transfer-encoding"
+  "transfer-encoding",
 ];
 
 const REQUEST_HEADERS_TO_DROP_UPSTREAM = [
@@ -332,5 +361,5 @@ const REQUEST_HEADERS_TO_DROP_UPSTREAM = [
   "keep-alive",
   "proxy-connection",
   ...REQUEST_ENTITY_HEADERS_TO_DROP_BEFORE_PARSE,
-  "accept-encoding"
+  "accept-encoding",
 ];
