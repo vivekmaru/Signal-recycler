@@ -25,7 +25,8 @@ export function SessionsView({
   const summaries = useMemo(
     () =>
       [...sessions]
-        .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+        // PERF: ISO-8601 strings sort lexicographically. Direct string comparison avoids expensive Date.parse during sort.
+        .sort((left, right) => (left.createdAt > right.createdAt ? -1 : left.createdAt < right.createdAt ? 1 : 0))
         .map((session) => summarizeSession(session, eventsBySession.get(session.id) ?? [], memories)),
     [eventsBySession, memories, sessions]
   );
