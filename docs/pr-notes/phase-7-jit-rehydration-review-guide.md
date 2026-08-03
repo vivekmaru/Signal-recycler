@@ -24,7 +24,8 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
   that were skipped for budget, then rehydrates a focused excerpt when the
   later prompt names the chunk's path or symbol. Path hints preserve literal
   case, support Windows drive/separator forms, quoted paths containing spaces,
-  and absolute paths relativized against the configured workdir.
+  and absolute paths relativized against the configured workdir. Exact path
+  candidates use indexed project-relative lookup before bounded symbol scans.
 - The selector uses identifier-boundary matching, preserves late prompt symbols,
   focuses excerpts on bounded symbol occurrences, promotes explicit path/symbol
   candidates that fall outside lexical top-k, requires exact relative-path
@@ -61,9 +62,11 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
    even when lexical top-k or earlier injected chunks would otherwise hide them.
 3. Confirm the rehydration event includes its decision reason and immutable
    source provenance (`path`, line range, hash, and indexed time).
-4. Confirm the Session Detail view renders source, count, token delta, and
+4. Confirm retrieval titles and bodies report post-budget selected/skipped
+   counts consistently with their metadata.
+5. Confirm the Session Detail view renders source, count, token delta, and
    raw-reference metadata without treating the event as a normal agent reply.
-5. Confirm a failed timeline audit write does not discard an otherwise usable
+6. Confirm a failed timeline audit write does not discard an otherwise usable
    rehydrated prompt.
 
 ## Verification
@@ -80,7 +83,7 @@ git diff --check
 
 Results on 2026-08-03:
 
-- `pnpm test`: passed (32 CLI, 292 API, and 70 web tests).
+- `pnpm test`: passed (32 CLI, 294 API, and 70 web tests).
 - `pnpm type-check`: passed for all workspaces.
 - `pnpm build`: passed for all workspaces.
 - API eval: passed, including `rehydration_task_success_delta=1`,

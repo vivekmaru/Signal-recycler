@@ -523,6 +523,10 @@ describe("context envelope", () => {
       "context_retrieval",
       "context_rehydration"
     ]);
+    expect(events.find((event) => event.category === "context_retrieval")).toMatchObject({
+      title: "Retrieved 0 of 1 indexed context chunks",
+      body: "Selected 0 indexed context chunks; skipped 1."
+    });
     expect(events.find((event) => event.category === "context_rehydration")).toMatchObject({
       title: "Rehydrated 1 pruned context chunk",
       body: "- path_match: apps/web/src/middleware.ts:1-80",
@@ -691,6 +695,40 @@ describe("context envelope", () => {
     ]);
   });
 
+  it("prioritizes a literal path before common symbol matches consume the promotion cap", () => {
+    const target = createTestContextChunk({
+      id: "ctx_literal_target",
+      path: "src/requested.ts",
+      text: `export function requested() { return true; }\n${"x".repeat(500)}`
+    });
+    const noisySymbolChunks = Array.from({ length: 12 }, (_, index) =>
+      createTestContextChunk({
+        id: `ctx_common_symbol_${index}`,
+        path: `src/common-${index}.ts`,
+        text: `export function update() { return ${index}; }\n${"y".repeat(500)}`
+      })
+    );
+    const result = buildContextEnvelope({
+      store: createStore(":memory:"),
+      contextIndexStore: createMockContextIndexStore([
+        noisySymbolChunks[0] as ContextChunk,
+        ...noisySymbolChunks.slice(1),
+        target
+      ], [noisySymbolChunks[0]?.id ?? ""]),
+      projectId: "demo",
+      sessionId: "session-rehydrate-literal-before-symbol",
+      adapter: "mock",
+      prompt: "Update src/requested.ts.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated).toEqual([
+      expect.objectContaining({ path: "src/requested.ts", reason: "path_match" })
+    ]);
+  });
+
   it("promotes private and dollar-prefixed symbol hints", () => {
     const target = createTestContextChunk({
       id: "ctx_private_symbol",
@@ -835,7 +873,7 @@ describe("context envelope", () => {
       projectId: "demo",
       sessionId: "session-rehydrate-promotion-cap",
       adapter: "mock",
-      prompt: `Update ${targets.map((target) => target.path).join(" and ")}.`,
+      prompt: `Explain ${targets.map((_, index) => `target${index}`).join(" and ")}.`,
       contextLimit: 1,
       contextMaxTotalChars: 180,
       contextRehydrationMaxChars: 180
@@ -843,6 +881,41 @@ describe("context envelope", () => {
 
     expect(result.contextRetrieval?.skipped.filter((decision) => decision.reason === "not_relevant"))
       .toHaveLength(2);
+  });
+
+  it("bounds inspected skipped candidates when no symbol matches", () => {
+    const selected = createTestContextChunk({
+      id: "ctx_scan_selected",
+      path: "src/selected.ts",
+      text: "Selected lexical context."
+    });
+    const skipped = Array.from({ length: 150 }, (_, index) =>
+      createTestContextChunk({
+        id: `ctx_scan_skipped_${index}`,
+        path: `src/skipped-${index}.ts`,
+        text: "Unrelated source context."
+      })
+    );
+    const contextIndexStore = createMockContextIndexStore([selected, ...skipped], [selected.id]);
+    const getChunk = contextIndexStore.getChunk.bind(contextIndexStore);
+    let getChunkCalls = 0;
+    contextIndexStore.getChunk = (...args) => {
+      getChunkCalls += 1;
+      return getChunk(...args);
+    };
+
+    buildContextEnvelope({
+      store: createStore(":memory:"),
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-inspection-cap",
+      adapter: "mock",
+      prompt: "Explain missingSymbol.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180
+    });
+
+    expect(getChunkCalls).toBeLessThanOrEqual(102);
   });
 
   it("rehydrates a budget-pruned source chunk when the prompt names a matching symbol", () => {
@@ -1387,6 +1460,8 @@ function createMockContextIndexStore(chunks: ContextChunk[], selectedIds: string
         : [];
     }),
     getChunk: (_projectId: string, chunkId: string) => chunksById.get(chunkId) ?? null,
+    findChunksByPaths: (_projectId: string, paths: string[]) =>
+      chunks.filter((chunk) => paths.includes(chunk.path)),
     listChunkIds: () => chunks.map(({ id, sourceType }) => ({ id, sourceType })),
     close: () => undefined
   } as unknown as ContextIndexStore;

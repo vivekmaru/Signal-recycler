@@ -176,6 +176,21 @@ export function createContextIndexStore(path: string) {
       return row ? mapChunk(row) : null;
     },
 
+    findChunksByPaths(projectId: string, paths: string[]): ContextChunk[] {
+      const normalizedPaths = Array.from(new Set(paths.filter((path) => path.length > 0)));
+      if (normalizedPaths.length === 0) return [];
+      return db
+        .prepare(
+          `SELECT *
+           FROM context_chunks
+           WHERE project_id = ?
+             AND path IN (${normalizedPaths.map(() => "?").join(", ")})
+           ORDER BY path ASC, line_start ASC`
+        )
+        .all(projectId, ...normalizedPaths)
+        .map((row) => mapChunk(row as Record<string, unknown>));
+    },
+
     listChunkIds(projectId: string, sourceTypes?: ContextSourceType[]): ChunkIdRecord[] {
       const normalizedSourceTypes = normalizeSourceTypes(sourceTypes);
       const sourceFilter =
