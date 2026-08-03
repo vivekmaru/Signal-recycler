@@ -33,6 +33,7 @@ export function eventGroupId(event: TimelineEvent): TimelineGroupId {
     event.category === "memory_retrieval" ||
     event.category === "context_retrieval" ||
     event.category === "context_injection" ||
+    event.category === "context_rehydration" ||
     event.category === "compression_result" ||
     event.category === "proxy_request"
   ) {
@@ -97,7 +98,8 @@ export function eventTone(category: EventCategory): "neutral" | "green" | "amber
     category === "memory_injection" ||
     category === "memory_retrieval" ||
     category === "context_retrieval" ||
-    category === "context_injection"
+    category === "context_injection" ||
+    category === "context_rehydration"
   ) return "blue";
   if (category === "rule_candidate") return "amber";
   if (category === "rule_auto_approved") return "green";

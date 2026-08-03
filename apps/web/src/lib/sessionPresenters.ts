@@ -75,6 +75,7 @@ export function buildDashboardMetrics(input: {
         "memory_injection",
         "context_retrieval",
         "context_injection",
+        "context_rehydration",
         "compression_result"
       ].includes(event.category)
     ).length

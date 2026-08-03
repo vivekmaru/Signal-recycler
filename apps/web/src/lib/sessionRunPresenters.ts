@@ -88,7 +88,11 @@ export function buildMemoryPreviewRows(result: MemoryRetrievalResult): MemoryPre
 
 function inferAdapterFromExecutionEvents(events: TimelineEvent[]): AgentAdapter | null {
   for (const event of [...events].reverse()) {
-    if (event.category !== "memory_injection" && event.category !== "context_injection") continue;
+    if (
+      event.category !== "memory_injection" &&
+      event.category !== "context_injection" &&
+      event.category !== "context_rehydration"
+    ) continue;
     const adapter = adapterFromMetadata(event.metadata["adapter"]);
     if (adapter) return adapter;
   }

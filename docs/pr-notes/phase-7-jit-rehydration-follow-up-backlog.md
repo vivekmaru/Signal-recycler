@@ -1,0 +1,38 @@
+# Phase 7 JIT Rehydration Follow-Up Backlog
+
+## P0
+
+No known Phase 7 blockers remain.
+
+## P1
+
+No P1 follow-up was identified during implementation or verification.
+
+## P2
+
+### Durable cross-turn pruning references
+
+Current rehydration deliberately derives its decision from fresh local
+context-index retrieval. It does not persist a separate record of every chunk
+that was previously budget-pruned.
+
+Concrete next action: define expiry and invalidation semantics, then add a
+bounded pruning-reference record only if real multi-turn runs show that lexical
+matching loses needed context.
+
+### Language-aware symbol targeting
+
+Symbol matching is lexical and intentionally local-first. It can be made more
+precise for languages with reliable parsers.
+
+Concrete next action: evaluate parser-backed symbol ranges for TypeScript
+fixtures and compare their task-success and token impact against the current
+deterministic matcher.
+
+### Live browser smoke coverage
+
+The dashboard presenters are tested, but a browser test does not yet create a
+session that displays a real `context_rehydration` timeline event.
+
+Concrete next action: add a focused browser smoke fixture that opens Session
+Detail and asserts the provenance block for a rehydrated source excerpt.

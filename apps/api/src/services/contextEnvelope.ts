@@ -16,6 +16,41 @@ import { retrieveRelevantMemories } from "./memoryRetrieval.js";
 const MAX_CONTEXT_SKIPPED_AUDIT_ENTRIES = 50;
 const DEFAULT_CONTEXT_CHUNK_CHAR_LIMIT = 1200;
 const DEFAULT_CONTEXT_TOTAL_CHAR_LIMIT = 3600;
+const DEFAULT_REHYDRATED_CONTEXT_CHAR_LIMIT = 600;
+
+type ContextRehydrationReason = "path_match" | "symbol_match";
+
+type RehydratedContextChunk = {
+  chunkId: string;
+  sourceType: ContextChunk["sourceType"];
+  path: string;
+  lineStart: number;
+  lineEnd: number;
+  hash: string;
+  indexedAt: string;
+  reason: ContextRehydrationReason;
+  matchedHint: string;
+  excerpt: string;
+  rawReference: {
+    chunkId: string;
+    sourceType: ContextChunk["sourceType"];
+    path: string;
+    lineStart: number;
+    lineEnd: number;
+    hash: string;
+    indexedAt: string;
+  };
+};
+
+type ContextRehydrationResult = {
+  query: string;
+  rehydrated: RehydratedContextChunk[];
+  metrics: {
+    rehydratedChunks: number;
+    tokensAdded: number;
+    tokenBudgetDelta: number;
+  };
+};
 const DEFAULT_CONTEXT_MIN_SCORE = 0;
 
 export type ContextEnvelopeInput = {
@@ -31,6 +66,7 @@ export type ContextEnvelopeInput = {
   contextMinScore?: number;
   contextMaxChunkChars?: number;
   contextMaxTotalChars?: number;
+  contextRehydrationMaxChars?: number;
 };
 
 export function buildContextEnvelope(input: ContextEnvelopeInput) {
@@ -90,6 +126,7 @@ export function buildContextEnvelope(input: ContextEnvelopeInput) {
       contextResult.chunks,
       input.contextMaxChunkChars ?? DEFAULT_CONTEXT_CHUNK_CHAR_LIMIT
     );
+    prompt = injectRehydratedContext(prompt, contextResult.rehydration.rehydrated);
   }
   prompt = injectPlaybookRules(prompt, retrieval.memories);
 
@@ -98,7 +135,9 @@ export function buildContextEnvelope(input: ContextEnvelopeInput) {
     retrieval,
     memoryIds: retrieval.memories.map((memory) => memory.id),
     contextRetrieval: contextResult?.retrieval ?? null,
-    contextChunkIds: contextResult?.chunks.map((chunk) => chunk.id) ?? []
+    contextChunkIds: contextResult?.chunks.map((chunk) => chunk.id) ?? [],
+    contextRehydration: contextResult?.rehydration ?? null,
+    rehydratedContextChunkIds: contextResult?.rehydration.rehydrated.map((chunk) => chunk.chunkId) ?? []
   };
 }
 
@@ -115,14 +154,16 @@ function buildSourceContextEnvelope(input: ContextEnvelopeInput & { contextIndex
   });
   if (rawRetrieval.metrics.indexedChunks === 0) return null;
 
-  const { chunks, retrieval } = selectInjectableContextChunks({
+  const { chunks, retrieval, rehydration } = selectInjectableContextChunks({
     retrieval: rawRetrieval,
     contextIndexStore: input.contextIndexStore,
     projectId: input.projectId,
     workingDirectory: input.workingDirectory,
     minScore: input.contextMinScore ?? DEFAULT_CONTEXT_MIN_SCORE,
     maxChunkChars: input.contextMaxChunkChars ?? DEFAULT_CONTEXT_CHUNK_CHAR_LIMIT,
-    maxTotalChars: input.contextMaxTotalChars ?? DEFAULT_CONTEXT_TOTAL_CHAR_LIMIT
+    maxTotalChars: input.contextMaxTotalChars ?? DEFAULT_CONTEXT_TOTAL_CHAR_LIMIT,
+    maxRehydrationChars: input.contextRehydrationMaxChars ?? DEFAULT_REHYDRATED_CONTEXT_CHAR_LIMIT,
+    query: input.prompt
   });
 
   input.store.createEvent({
@@ -166,7 +207,26 @@ function buildSourceContextEnvelope(input: ContextEnvelopeInput & { contextIndex
     });
   }
 
-  return { retrieval, chunks };
+  if (rehydration.rehydrated.length > 0) {
+    input.store.createEvent({
+      sessionId: input.sessionId,
+      category: "context_rehydration",
+      title: `Rehydrated ${rehydration.rehydrated.length} pruned context chunk${rehydration.rehydrated.length === 1 ? "" : "s"}`,
+      body: rehydration.rehydrated
+        .map((chunk) => `- ${chunk.reason}: ${formatRehydratedChunkLocation(chunk)}`)
+        .join("\n"),
+      metadata: {
+        projectId: input.projectId,
+        adapter: input.adapter,
+        reason: "jit_path_or_symbol_match",
+        sources: rehydration.rehydrated,
+        metrics: rehydration.metrics,
+        retrieval: buildContextRetrievalAudit(retrieval)
+      }
+    });
+  }
+
+  return { retrieval, chunks, rehydration };
 }
 
 function buildContextRetrievalSummary(selected: number, skipped: number): string {
@@ -175,8 +235,15 @@ function buildContextRetrievalSummary(selected: number, skipped: number): string
 
 function injectProjectContext(prompt: string, chunks: ContextChunk[], maxChunkChars: number): string {
   if (chunks.length === 0) return prompt;
-  const cleaned = stripProjectContextBlocks(prompt).trimStart();
+  const cleaned = stripContextBlocks(prompt).trimStart();
   const block = renderProjectContextBlock(chunks, maxChunkChars);
+  return `${block}\n\n${cleaned}`.trim();
+}
+
+function injectRehydratedContext(prompt: string, chunks: RehydratedContextChunk[]): string {
+  if (chunks.length === 0) return prompt;
+  const cleaned = stripRehydratedContextBlocks(prompt).trimStart();
+  const block = renderRehydratedContextBlock(chunks);
   return `${block}\n\n${cleaned}`.trim();
 }
 
@@ -209,8 +276,45 @@ function stripProjectContextBlocks(text: string): string {
   }
 }
 
+function stripRehydratedContextBlocks(text: string): string {
+  let cleaned = text;
+  while (true) {
+    const start = cleaned.indexOf("<signal-recycler-rehydrated-context>");
+    const end = cleaned.indexOf("</signal-recycler-rehydrated-context>");
+    if (start === -1 || end === -1 || end < start) return cleaned;
+    cleaned = `${cleaned.slice(0, start)}${cleaned.slice(end + "</signal-recycler-rehydrated-context>".length)}`;
+  }
+}
+
+function stripContextBlocks(text: string): string {
+  return stripRehydratedContextBlocks(stripProjectContextBlocks(text));
+}
+
 function formatChunkLocation(chunk: Pick<ContextChunk, "path" | "lineStart" | "lineEnd">): string {
   return `${chunk.path}:${chunk.lineStart}-${chunk.lineEnd}`;
+}
+
+function formatRehydratedChunkLocation(chunk: Pick<RehydratedContextChunk, "path" | "lineStart" | "lineEnd">): string {
+  return `${chunk.path}:${chunk.lineStart}-${chunk.lineEnd}`;
+}
+
+function renderRehydratedContextBlock(chunks: RehydratedContextChunk[]): string {
+  const body = chunks
+    .map((chunk, index) =>
+      [
+        `${index + 1}. [${chunk.sourceType}] ${escapeEnvelopeText(formatRehydratedChunkLocation(chunk))} hash=${escapeEnvelopeText(chunk.hash)} reason=${chunk.reason} match=${escapeEnvelopeText(chunk.matchedHint)}`,
+        escapeEnvelopeText(chunk.excerpt)
+      ].join("\n")
+    )
+    .join("\n\n");
+
+  return [
+    "<signal-recycler-rehydrated-context>",
+    "Signal Recycler JIT Rehydrated Context",
+    "These compact excerpts were rehydrated from indexed raw context because the current prompt matched a path or symbol that had been pruned from the normal context budget.",
+    body,
+    "</signal-recycler-rehydrated-context>"
+  ].join("\n");
 }
 
 function truncateChunkText(text: string, maxChars: number): string {
@@ -242,11 +346,15 @@ function selectInjectableContextChunks(input: {
   minScore: number;
   maxChunkChars: number;
   maxTotalChars: number;
-}): { chunks: ContextChunk[]; retrieval: ContextRetrievalResult } {
+  maxRehydrationChars: number;
+  query: string;
+}): { chunks: ContextChunk[]; retrieval: ContextRetrievalResult; rehydration: ContextRehydrationResult } {
   const chunks: ContextChunk[] = [];
+  const rehydrated: RehydratedContextChunk[] = [];
   const selected: ContextRetrievalResult["selected"] = [];
   const skipped: ContextRetrievalResult["skipped"] = [...input.retrieval.skipped];
   let usedChars = 0;
+  const hints = extractRehydrationHints(input.query);
 
   for (const decision of input.retrieval.selected) {
     if (decision.score < input.minScore) {
@@ -273,6 +381,16 @@ function selectInjectableContextChunks(input: {
     const chunkChars = Math.min(chunk.text.trim().length, input.maxChunkChars);
     if (usedChars + chunkChars > input.maxTotalChars) {
       skipped.push({ chunkId: decision.chunkId, reason: "budget_exceeded" });
+      const remainingChars = input.maxTotalChars - usedChars;
+      const rehydratedChunk = buildRehydratedContextChunk({
+        chunk,
+        hints,
+        maxChars: Math.min(input.maxRehydrationChars, remainingChars)
+      });
+      if (rehydratedChunk) {
+        rehydrated.push(rehydratedChunk);
+        usedChars += rehydratedChunk.excerpt.length;
+      }
       continue;
     }
 
@@ -283,6 +401,15 @@ function selectInjectableContextChunks(input: {
 
   return {
     chunks,
+    rehydration: {
+      query: input.query,
+      rehydrated,
+      metrics: {
+        rehydratedChunks: rehydrated.length,
+        tokensAdded: estimateTokens(rehydrated.map((chunk) => chunk.excerpt).join("\n\n")),
+        tokenBudgetDelta: 0
+      }
+    },
     retrieval: {
       ...input.retrieval,
       selected,
@@ -294,6 +421,128 @@ function selectInjectableContextChunks(input: {
       }
     }
   };
+}
+
+function buildRehydratedContextChunk(input: {
+  chunk: ContextChunk;
+  hints: RehydrationHints;
+  maxChars: number;
+}): RehydratedContextChunk | null {
+  if (input.maxChars < 80) return null;
+
+  const pathHint = input.hints.paths.find((hint) => pathMatchesHint(input.chunk.path, hint));
+  const symbolHint = input.hints.symbols.find((hint) => chunkMatchesSymbol(input.chunk, hint));
+  const matchedHint = pathHint ?? symbolHint;
+  if (!matchedHint) return null;
+
+  const reason: ContextRehydrationReason = pathHint ? "path_match" : "symbol_match";
+  const excerptHint =
+    [...input.hints.symbols].reverse().find((hint) => textIncludes(input.chunk.text, hint)) ??
+    matchedHint;
+  const excerpt = buildFocusedExcerpt(input.chunk.text, excerptHint, input.maxChars);
+  if (!excerpt) return null;
+
+  const rawReference = {
+    chunkId: input.chunk.id,
+    sourceType: input.chunk.sourceType,
+    path: input.chunk.path,
+    lineStart: input.chunk.lineStart,
+    lineEnd: input.chunk.lineEnd,
+    hash: input.chunk.hash,
+    indexedAt: input.chunk.indexedAt
+  };
+
+  return {
+    ...rawReference,
+    reason,
+    matchedHint,
+    excerpt,
+    rawReference
+  };
+}
+
+type RehydrationHints = {
+  paths: string[];
+  symbols: string[];
+};
+
+function extractRehydrationHints(query: string): RehydrationHints {
+  const paths = Array.from(
+    new Set(
+      (query.match(/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+/g) ?? [])
+        .map((item) => item.replace(/^[`'"]+|[`'",.:;!?]+$/g, ""))
+        .filter(Boolean)
+    )
+  );
+  const symbols = Array.from(
+    new Set(
+      (query.toLowerCase().match(/[a-z][a-z0-9_-]{3,}/g) ?? [])
+        .filter((item) => !REHYDRATION_STOP_WORDS.has(item))
+        .slice(0, 16)
+    )
+  );
+  return { paths, symbols };
+}
+
+const REHYDRATION_STOP_WORDS = new Set([
+  "change",
+  "include",
+  "request",
+  "requests",
+  "context",
+  "source",
+  "signal",
+  "recycler",
+  "with",
+  "without",
+  "that",
+  "this",
+  "what",
+  "where",
+  "when",
+  "from",
+  "into",
+  "json",
+  "body"
+]);
+
+function pathMatchesHint(chunkPath: string, hint: string): boolean {
+  const normalizedChunkPath = normalizeHintPath(chunkPath);
+  const normalizedHint = normalizeHintPath(hint);
+  return normalizedChunkPath === normalizedHint || normalizedChunkPath.endsWith(`/${normalizedHint}`);
+}
+
+function normalizeHintPath(value: string): string {
+  return value.replace(/\\/g, "/").replace(/^\.?\//, "").toLowerCase();
+}
+
+function chunkMatchesSymbol(chunk: ContextChunk, hint: string): boolean {
+  return textIncludes(chunk.path, hint) || textIncludes(chunk.text, hint);
+}
+
+function textIncludes(text: string, hint: string): boolean {
+  return text.toLowerCase().includes(hint.toLowerCase());
+}
+
+function buildFocusedExcerpt(text: string, hint: string, maxChars: number): string {
+  const normalized = text.trim();
+  if (normalized.length <= maxChars) return normalized;
+  const lower = normalized.toLowerCase();
+  const index = lower.indexOf(hint.toLowerCase());
+  const prefix = index > 0 ? "[truncated]\n" : "";
+  const suffix = "\n[truncated]";
+  const availableChars = Math.max(1, maxChars - prefix.length - suffix.length);
+  if (index === -1) return `${normalized.slice(0, availableChars).trimEnd()}${suffix}`;
+
+  const halfWindow = Math.max(0, Math.floor((availableChars - hint.length) / 2));
+  const start = Math.max(0, index - halfWindow);
+  const end = Math.min(normalized.length, start + availableChars);
+  const excerpt = normalized.slice(start, end).trim();
+  return `${start > 0 ? "[truncated]\n" : ""}${excerpt}${end < normalized.length ? suffix : ""}`;
+}
+
+function estimateTokens(text: string): number {
+  return Math.max(0, Math.round(text.length / 4));
 }
 
 function checkChunkFreshness(

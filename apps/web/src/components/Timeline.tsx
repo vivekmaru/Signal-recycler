@@ -94,7 +94,8 @@ function dotClass(category: TimelineEvent["category"]): string {
     category === "memory_retrieval" ||
     category === "memory_injection" ||
     category === "context_retrieval" ||
-    category === "context_injection"
+    category === "context_injection" ||
+    category === "context_rehydration"
   ) return "bg-sky-500";
   if (category === "rule_candidate") return "bg-amber-500";
   if (category === "rule_auto_approved" || category === "compression_result") return "bg-green-500";

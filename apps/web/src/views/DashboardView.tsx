@@ -13,6 +13,7 @@ const contextCategories = new Set([
   "memory_injection",
   "context_retrieval",
   "context_injection",
+  "context_rehydration",
   "compression_result"
 ]);
 

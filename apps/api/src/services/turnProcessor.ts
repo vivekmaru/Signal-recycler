@@ -211,6 +211,7 @@ function readSourceContextEnvelopeConfig(): {
   contextMinScore?: number;
   contextMaxChunkChars?: number;
   contextMaxTotalChars?: number;
+  contextRehydrationMaxChars?: number;
 } {
   return {
     ...optionalPositiveInteger("SIGNAL_RECYCLER_CONTEXT_LIMIT", process.env.SIGNAL_RECYCLER_CONTEXT_LIMIT),
@@ -222,6 +223,10 @@ function readSourceContextEnvelopeConfig(): {
     ...optionalPositiveInteger(
       "SIGNAL_RECYCLER_CONTEXT_TOTAL_CHAR_LIMIT",
       process.env.SIGNAL_RECYCLER_CONTEXT_TOTAL_CHAR_LIMIT
+    ),
+    ...optionalPositiveInteger(
+      "SIGNAL_RECYCLER_CONTEXT_REHYDRATION_CHAR_LIMIT",
+      process.env.SIGNAL_RECYCLER_CONTEXT_REHYDRATION_CHAR_LIMIT
     )
   };
 }
@@ -238,6 +243,8 @@ function optionalPositiveInteger(key: string, value: string | undefined) {
       return { contextMaxChunkChars: normalized };
     case "SIGNAL_RECYCLER_CONTEXT_TOTAL_CHAR_LIMIT":
       return { contextMaxTotalChars: normalized };
+    case "SIGNAL_RECYCLER_CONTEXT_REHYDRATION_CHAR_LIMIT":
+      return { contextRehydrationMaxChars: normalized };
     default:
       return {};
   }

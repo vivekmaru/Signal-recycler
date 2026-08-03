@@ -446,6 +446,150 @@ describe("context envelope", () => {
     });
   });
 
+  it("rehydrates a budget-pruned source chunk when the prompt names its path", () => {
+    const store = createStore(":memory:");
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-rehydrate-path-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir: "/repo",
+      chunks: [
+        {
+          sourceType: "source",
+          path: "apps/web/src/middleware.ts",
+          lineStart: 1,
+          lineEnd: 80,
+          hash: "hash_rehydration_source_0001",
+          mtimeMs: 1,
+          sizeBytes: 5000,
+          text: [
+            "export function middleware(request: Request) {",
+            "  const cookie = request.headers.get(\"cookie\");",
+            "  if (!cookie?.includes(\"session=\")) {",
+            "    return new Response(\"Unauthorized\", { status: 401 });",
+            "  }",
+            "  return new Response(\"OK\");",
+            "}",
+            ...Array.from({ length: 80 }, (_, index) => `const noisyFiller${index} = "${"x".repeat(80)}";`)
+          ].join("\n"),
+          indexedAt: "2026-05-17T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const result = buildContextEnvelope({
+      store,
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-path",
+      adapter: "mock",
+      prompt: "Change apps/web/src/middleware.ts so unauthorized requests include a JSON body.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180
+    });
+    const events = store.listEvents("session-rehydrate-path");
+
+    expect(result.prompt).toContain("<signal-recycler-rehydrated-context>");
+    expect(result.prompt).toContain("apps/web/src/middleware.ts:1-80");
+    expect(result.prompt).toContain("Unauthorized");
+    expect(result.prompt).not.toContain("noisyFiller79");
+    expect(result.contextChunkIds).toEqual([]);
+    expect(result.rehydratedContextChunkIds).toEqual([expect.stringMatching(/^ctx_/)]);
+    expect(result.contextRehydration).toMatchObject({
+      rehydrated: [
+        expect.objectContaining({
+          path: "apps/web/src/middleware.ts",
+          reason: "path_match",
+          rawReference: expect.objectContaining({
+            path: "apps/web/src/middleware.ts",
+            hash: "hash_rehydration_source_0001"
+          })
+        })
+      ]
+    });
+    expect(result.contextRehydration?.rehydrated[0]?.excerpt.length).toBeLessThanOrEqual(180);
+    expect(result.contextRetrieval).toMatchObject({
+      selected: [],
+      skipped: [expect.objectContaining({ reason: "budget_exceeded" })]
+    });
+    expect(events.map((event) => event.category)).toEqual([
+      "memory_retrieval",
+      "context_retrieval",
+      "context_rehydration"
+    ]);
+    expect(events.find((event) => event.category === "context_rehydration")).toMatchObject({
+      title: "Rehydrated 1 pruned context chunk",
+      body: "- path_match: apps/web/src/middleware.ts:1-80",
+      metadata: {
+        projectId: "demo",
+        adapter: "mock",
+        reason: "jit_path_or_symbol_match",
+        sources: [
+          expect.objectContaining({
+            path: "apps/web/src/middleware.ts",
+            reason: "path_match",
+            rawReference: expect.objectContaining({
+              chunkId: expect.stringMatching(/^ctx_/),
+              hash: "hash_rehydration_source_0001"
+            })
+          })
+        ]
+      }
+    });
+  });
+
+  it("rehydrates a budget-pruned source chunk when the prompt names a matching symbol", () => {
+    const store = createStore(":memory:");
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-rehydrate-symbol-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir: "/repo",
+      chunks: [
+        {
+          sourceType: "source",
+          path: "apps/web/src/middleware.ts",
+          lineStart: 1,
+          lineEnd: 60,
+          hash: "hash_rehydration_symbol_0001",
+          mtimeMs: 1,
+          sizeBytes: 5000,
+          text: [
+            "export function middleware(request: Request) {",
+            "  return new Response(\"Unauthorized\", { status: 401 });",
+            "}",
+            ...Array.from({ length: 60 }, (_, index) => `const noisyFiller${index} = \"${"x".repeat(80)}\";`)
+          ].join("\n"),
+          indexedAt: "2026-05-17T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const result = buildContextEnvelope({
+      store,
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-symbol",
+      adapter: "mock",
+      prompt: "Explain how the middleware handles unauthorized requests before changing it.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180
+    });
+
+    expect(result.prompt).toContain("<signal-recycler-rehydrated-context>");
+    expect(result.contextRehydration).toMatchObject({
+      rehydrated: [
+        expect.objectContaining({
+          path: "apps/web/src/middleware.ts",
+          reason: "symbol_match",
+          matchedHint: "middleware"
+        })
+      ]
+    });
+  });
+
   it("does not emit source context events when the context index is empty", () => {
     const store = createStore(":memory:");
     const contextIndexStore = createContextIndexStore(
