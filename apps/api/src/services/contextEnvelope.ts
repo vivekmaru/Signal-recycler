@@ -415,7 +415,7 @@ function prioritizeExplicitContextCandidates(input: {
       .filter((hint): hint is string => hint !== null)
   );
   for (const chunk of indexedPathChunks) {
-    promote(chunk, false);
+    promote(chunk, true);
   }
 
   explicit.push(...selectedSymbolMatches);

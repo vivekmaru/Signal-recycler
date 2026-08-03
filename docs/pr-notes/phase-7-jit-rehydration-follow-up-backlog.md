@@ -2,8 +2,8 @@
 
 This backlog contains work intentionally deferred after the Phase 7 review
 fixes. The reviewed correctness issues around explicit candidate recovery,
-absolute paths, budget reservation, and eval isolation are implemented in the
-branch and are not deferred here.
+absolute paths, budget reservation, shared path/symbol promotion limits, and
+eval isolation are implemented in the branch and are not deferred here.
 
 ## P0
 

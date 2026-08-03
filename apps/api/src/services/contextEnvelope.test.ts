@@ -944,6 +944,35 @@ describe("context envelope", () => {
       .toHaveLength(2);
   });
 
+  it("caps exact-path promotions before adding more than the bounded target set", () => {
+    const noise = createTestContextChunk({
+      id: "ctx_path_promotion_noise",
+      path: "src/noise.ts",
+      text: "Lexical noise."
+    });
+    const targets = Array.from({ length: 12 }, (_, index) =>
+      createTestContextChunk({
+        id: `ctx_path_promotion_target_${index}`,
+        path: `src/path-target-${index}.ts`,
+        text: `export function pathTarget${index}() { return true; }\n${"x".repeat(500)}`
+      })
+    );
+    const result = buildContextEnvelope({
+      store: createStore(":memory:"),
+      contextIndexStore: createMockContextIndexStore([noise, ...targets], [noise.id]),
+      projectId: "demo",
+      sessionId: "session-rehydrate-path-promotion-cap",
+      adapter: "mock",
+      prompt: `Update ${targets.map((target) => target.path).join(", ")}.`,
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRetrieval?.skipped.filter((decision) => decision.reason === "not_relevant"))
+      .toHaveLength(2);
+  });
+
   it("bounds inspected skipped candidates when no symbol matches", () => {
     const selected = createTestContextChunk({
       id: "ctx_scan_selected",

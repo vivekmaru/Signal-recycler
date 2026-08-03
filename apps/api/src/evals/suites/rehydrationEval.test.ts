@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type ContextIndexStore } from "../../services/contextIndexStore.js";
+import { createContextIndexStore, type ContextIndexStore } from "../../services/contextIndexStore.js";
 import { runRehydrationEval } from "./rehydrationEval.js";
 
 describe("rehydration eval", () => {
@@ -105,12 +105,12 @@ describe("rehydration eval", () => {
   });
 
   it("reports store close failures as explicit failed cases", () => {
-    const store = {
-      upsertChunks() {},
-      close() {
-        throw new Error("simulated close failure");
-      }
-    } as unknown as ContextIndexStore;
+    const store = createContextIndexStore(":memory:");
+    const originalClose = store.close.bind(store);
+    vi.spyOn(store, "close").mockImplementation(() => {
+      originalClose();
+      throw new Error("simulated close failure");
+    });
 
     const result = runRehydrationEval({ storeFactory: () => store });
 

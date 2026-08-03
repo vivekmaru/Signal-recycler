@@ -31,8 +31,9 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
 - The selector uses identifier-boundary matching, preserves late prompt symbols,
   focuses excerpts on bounded symbol occurrences, promotes explicit path/symbol
   candidates that fall outside lexical top-k, requires exact relative-path
-  matches, reserves budget for those candidates, caps promotion work, and
-  isolates timeline audit write failures from the primary envelope response.
+  matches, reserves budget for those candidates, applies one shared cap to
+  path and symbol promotion work, and isolates timeline audit write failures
+  from the primary envelope response.
 - Symbol hints include JavaScript private/dollar-prefixed identifiers, while
   explicit candidate scans reuse precompiled boundary matchers.
 - Rehydrated excerpts share the remaining source-context character budget and
@@ -70,6 +71,8 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
    raw-reference metadata without treating the event as a normal agent reply.
 6. Confirm a failed timeline audit write does not discard an otherwise usable
    rehydrated prompt.
+7. Confirm exact-path promotion cannot bypass the shared bounded promotion
+   work, and that eval close failures are reported after a successful case.
 
 ## Verification
 
