@@ -319,4 +319,24 @@ describe("context index store", () => {
     expect(first.listChunkIds("demo")).toEqual(second.listChunkIds("demo"));
     expect(second.listChunkIds("other")[0]?.id).not.toBe(second.listChunkIds("demo")[0]?.id);
   });
+
+  it("bounds indexed path lookup parameters", () => {
+    const store = createContextIndexStore(dbPath());
+    store.upsertChunks({
+      projectId: "demo",
+      workdir: "/repo",
+      chunks: [
+        chunk({
+          sourceType: "source",
+          path: "src/target.ts",
+          hash: "hash_target_00000001",
+          text: "export function target() { return true; }"
+        })
+      ]
+    });
+
+    const paths = ["src/target.ts", ...Array.from({ length: 1000 }, (_, index) => `src/noise-${index}.ts`)];
+
+    expect(store.findChunksByPaths("demo", paths).map((item) => item.path)).toEqual(["src/target.ts"]);
+  });
 });
