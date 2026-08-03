@@ -27,6 +27,26 @@ afterEach(() => {
 });
 
 describe("api", () => {
+  it("adds HTTP security headers to responses", async () => {
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store: createStore(":memory:"),
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      }
+    });
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/health"
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+    expect(response.headers["x-frame-options"]).toBe("DENY");
+    expect(response.headers["strict-transport-security"]).toBe("max-age=31536000; includeSubDomains");
+  });
+
   it("creates a tracked session", async () => {
     const app = await createApp({
       ...TEST_APP_OPTIONS,
