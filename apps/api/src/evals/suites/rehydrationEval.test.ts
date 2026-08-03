@@ -104,6 +104,27 @@ describe("rehydration eval", () => {
     expect(closed).toBe(true);
   });
 
+  it("reports store close failures as explicit failed cases", () => {
+    const store = {
+      upsertChunks() {},
+      close() {
+        throw new Error("simulated close failure");
+      }
+    } as unknown as ContextIndexStore;
+
+    const result = runRehydrationEval({ storeFactory: () => store });
+
+    expect(result.status).toBe("fail");
+    expect(result.cases.map((testCase) => testCase.id)).toContain(
+      "rehydration.path-triggered-source-excerpt.close"
+    );
+    expect(result.metrics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "rehydration_close_errors", value: 1, unit: "errors" })
+      ])
+    );
+  });
+
   it("isolates cases that reuse the same project and path", () => {
     const firstSource = [
       'export function middleware() { return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 }); }',

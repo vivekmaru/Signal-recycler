@@ -27,9 +27,11 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
   and absolute paths relativized against the configured workdir.
 - The selector uses identifier-boundary matching, preserves late prompt symbols,
   focuses excerpts on bounded symbol occurrences, promotes explicit path/symbol
-  candidates that fall outside lexical top-k, reserves budget for those
-  candidates, and isolates timeline audit write failures from the primary
-  envelope response.
+  candidates that fall outside lexical top-k, requires exact relative-path
+  matches, reserves budget for those candidates, caps promotion work, and
+  isolates timeline audit write failures from the primary envelope response.
+- Symbol hints include JavaScript private/dollar-prefixed identifiers, while
+  explicit candidate scans reuse precompiled boundary matchers.
 - Rehydrated excerpts share the remaining source-context character budget and
   retain source type, path, line range, hash, and indexed timestamp as raw
   references. The audit event stores provenance and matching metadata, while
@@ -38,7 +40,8 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
   `SIGNAL_RECYCLER_CONTEXT_REHYDRATION_CHAR_LIMIT` cap.
 - `apps/api/src/evals/suites/rehydrationEval.ts` proves the fixture result and
   emits the Phase 7 metrics. Each eval case now owns an isolated context index,
-  so same-project/same-path fixtures cannot overwrite one another.
+  so same-project/same-path fixtures cannot overwrite one another; its per-case
+  event stores and index store are closed on both success and failure paths.
 
 ### Dashboard audit surface
 
@@ -77,7 +80,7 @@ git diff --check
 
 Results on 2026-08-03:
 
-- `pnpm test`: passed (32 CLI, 287 API, and 70 web tests).
+- `pnpm test`: passed (32 CLI, 292 API, and 70 web tests).
 - `pnpm type-check`: passed for all workspaces.
 - `pnpm build`: passed for all workspaces.
 - API eval: passed, including `rehydration_task_success_delta=1`,

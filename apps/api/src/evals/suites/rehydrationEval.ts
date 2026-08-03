@@ -135,90 +135,96 @@ function runRehydrationCase(
   contextIndexStore: ContextIndexStore,
   envelopeBuilder: typeof buildContextEnvelope
 ): EvalCaseResult {
-  const baseline = envelopeBuilder({
-    store: createStore(":memory:"),
-    contextIndexStore,
-    projectId: testCase.projectId,
-    sessionId: `${testCase.id}-baseline`,
-    adapter: "mock",
-    prompt: testCase.prompt,
-    contextLimit: 1,
-    contextMaxTotalChars: CONTEXT_BUDGET_CHARS,
-    contextRehydrationMaxChars: 0
-  });
+  const baselineStore = createStore(":memory:");
   const withRehydrationStore = createStore(":memory:");
-  const rehydrated = envelopeBuilder({
-    store: withRehydrationStore,
-    contextIndexStore,
-    projectId: testCase.projectId,
-    sessionId: `${testCase.id}-rehydrated`,
-    adapter: "mock",
-    prompt: testCase.prompt,
-    contextLimit: 1,
-    contextMaxTotalChars: CONTEXT_BUDGET_CHARS,
-    contextRehydrationMaxChars: CONTEXT_BUDGET_CHARS
-  });
+  try {
+    const baseline = envelopeBuilder({
+      store: baselineStore,
+      contextIndexStore,
+      projectId: testCase.projectId,
+      sessionId: `${testCase.id}-baseline`,
+      adapter: "mock",
+      prompt: testCase.prompt,
+      contextLimit: 1,
+      contextMaxTotalChars: CONTEXT_BUDGET_CHARS,
+      contextRehydrationMaxChars: 0
+    });
+    const rehydrated = envelopeBuilder({
+      store: withRehydrationStore,
+      contextIndexStore,
+      projectId: testCase.projectId,
+      sessionId: `${testCase.id}-rehydrated`,
+      adapter: "mock",
+      prompt: testCase.prompt,
+      contextLimit: 1,
+      contextMaxTotalChars: CONTEXT_BUDGET_CHARS,
+      contextRehydrationMaxChars: CONTEXT_BUDGET_CHARS
+    });
 
-  const baselineOutput = simulateMiddlewareTask(baseline.prompt, testCase.path);
-  const rehydratedOutput = simulateMiddlewareTask(rehydrated.prompt, testCase.path);
-  const expectedOutput = JSON.stringify({ path: testCase.path, status: 401, response: "json" });
-  const baselineSuccess = baselineOutput === expectedOutput ? 1 : 0;
-  const rehydratedSuccess = rehydratedOutput === expectedOutput ? 1 : 0;
-  const taskSuccessDelta = rehydratedSuccess - baselineSuccess;
-  const baselineMetrics = baseline.contextRehydration?.metrics;
-  const rehydratedMetrics = rehydrated.contextRehydration?.metrics;
-  const contextBudgetTokens = estimateTokensFromChars(CONTEXT_BUDGET_CHARS);
-  const baselineContextTokens = estimateTokensFromChars(baselineMetrics?.contextChars ?? 0);
-  const rehydratedContextTokens = estimateTokensFromChars(rehydratedMetrics?.contextChars ?? 0);
-  const tokenBudgetDelta = Math.max(0, rehydratedContextTokens - contextBudgetTokens);
-  const budgetWithinLimit =
-    baselineContextTokens <= contextBudgetTokens && rehydratedContextTokens <= contextBudgetTokens;
-  const auditEvents = withRehydrationStore
-    .listEvents(`${testCase.id}-rehydrated`)
-    .filter((event) => event.category === "context_rehydration");
-  const packet = rehydrated.contextRehydration?.rehydrated[0];
-  const packetPath = packet?.rawReference.path === testCase.path;
-  const packetReason = packet?.reason === "path_match";
-  const passed =
-    taskSuccessDelta === 1 &&
-    budgetWithinLimit &&
-    tokenBudgetDelta === 0 &&
-    auditEvents.length === 1 &&
-    packetPath &&
-    packetReason;
+    const baselineOutput = simulateMiddlewareTask(baseline.prompt, testCase.path);
+    const rehydratedOutput = simulateMiddlewareTask(rehydrated.prompt, testCase.path);
+    const expectedOutput = JSON.stringify({ path: testCase.path, status: 401, response: "json" });
+    const baselineSuccess = baselineOutput === expectedOutput ? 1 : 0;
+    const rehydratedSuccess = rehydratedOutput === expectedOutput ? 1 : 0;
+    const taskSuccessDelta = rehydratedSuccess - baselineSuccess;
+    const baselineMetrics = baseline.contextRehydration?.metrics;
+    const rehydratedMetrics = rehydrated.contextRehydration?.metrics;
+    const contextBudgetTokens = estimateTokensFromChars(CONTEXT_BUDGET_CHARS);
+    const baselineContextTokens = estimateTokensFromChars(baselineMetrics?.contextChars ?? 0);
+    const rehydratedContextTokens = estimateTokensFromChars(rehydratedMetrics?.contextChars ?? 0);
+    const tokenBudgetDelta = Math.max(0, rehydratedContextTokens - contextBudgetTokens);
+    const budgetWithinLimit =
+      baselineContextTokens <= contextBudgetTokens && rehydratedContextTokens <= contextBudgetTokens;
+    const auditEvents = withRehydrationStore
+      .listEvents(`${testCase.id}-rehydrated`)
+      .filter((event) => event.category === "context_rehydration");
+    const packet = rehydrated.contextRehydration?.rehydrated[0];
+    const packetPath = packet?.rawReference.path === testCase.path;
+    const packetReason = packet?.reason === "path_match";
+    const passed =
+      taskSuccessDelta === 1 &&
+      budgetWithinLimit &&
+      tokenBudgetDelta === 0 &&
+      auditEvents.length === 1 &&
+      packetPath &&
+      packetReason;
 
-  return {
-    id: testCase.id,
-    title: testCase.title,
-    status: passed ? "pass" : "fail",
-    summary: [
-      `task_success_delta=${taskSuccessDelta}`,
-      `baseline_context_tokens=${baselineContextTokens}`,
-      `rehydrated_context_tokens=${rehydratedContextTokens}`,
-      `context_budget_tokens=${contextBudgetTokens}`,
-      `budget_within_limit=${budgetWithinLimit}`,
-      `token_budget_delta=${tokenBudgetDelta}`,
-      `audit_events=${auditEvents.length}`,
-      `packet_path=${packetPath}`,
-      `packet_reason=${packetReason}`
-    ].join(", "),
-    metrics: [
-      metric("rehydration_task_success_delta", taskSuccessDelta, "count"),
-      metric("rehydration_token_budget_delta", tokenBudgetDelta, "tokens"),
-      metric("rehydration_audit_events", auditEvents.length, "events")
-    ],
-    details: {
-      baselineOutput,
-      rehydratedOutput,
-      baselineContextTokens,
-      rehydratedContextTokens,
-      contextBudgetTokens,
-      budgetWithinLimit,
-      rehydrated: rehydrated.contextRehydration,
-      auditEvents,
-      packetChecks: { path: packetPath, reason: packetReason }
-    }
-  };
+    return {
+      id: testCase.id,
+      title: testCase.title,
+      status: passed ? "pass" : "fail",
+      summary: [
+        `task_success_delta=${taskSuccessDelta}`,
+        `baseline_context_tokens=${baselineContextTokens}`,
+        `rehydrated_context_tokens=${rehydratedContextTokens}`,
+        `context_budget_tokens=${contextBudgetTokens}`,
+        `budget_within_limit=${budgetWithinLimit}`,
+        `token_budget_delta=${tokenBudgetDelta}`,
+        `audit_events=${auditEvents.length}`,
+        `packet_path=${packetPath}`,
+        `packet_reason=${packetReason}`
+      ].join(", "),
+      metrics: [
+        metric("rehydration_task_success_delta", taskSuccessDelta, "count"),
+        metric("rehydration_token_budget_delta", tokenBudgetDelta, "tokens"),
+        metric("rehydration_audit_events", auditEvents.length, "events")
+      ],
+      details: {
+        baselineOutput,
+        rehydratedOutput,
+        baselineContextTokens,
+        rehydratedContextTokens,
+        contextBudgetTokens,
+        budgetWithinLimit,
+        rehydrated: rehydrated.contextRehydration,
+        auditEvents,
+        packetChecks: { path: packetPath, reason: packetReason }
+      }
+    };
+  } finally {
+    baselineStore.close();
+    withRehydrationStore.close();
+  }
 }
 
 function aggregateMetrics(cases: EvalCaseResult[]) {

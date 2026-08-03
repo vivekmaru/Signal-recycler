@@ -660,6 +660,89 @@ describe("context envelope", () => {
     ]);
   });
 
+  it("does not promote a same-basename path from another project-relative directory", () => {
+    const target = createTestContextChunk({
+      id: "ctx_exact_target",
+      path: "src/target.ts",
+      text: `export function handler() { return "target"; }\n${"x".repeat(500)}`
+    });
+    const unrelated = createTestContextChunk({
+      id: "ctx_exact_unrelated",
+      path: "other/src/target.ts",
+      text: `export function handler() { return "unrelated"; }\n${"y".repeat(500)}`
+    });
+    const result = buildContextEnvelope({
+      store: createStore(":memory:"),
+      contextIndexStore: createMockContextIndexStore([unrelated, target], [unrelated.id]),
+      projectId: "demo",
+      sessionId: "session-rehydrate-exact-path",
+      adapter: "mock",
+      prompt: "Update src/target.ts.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated).toEqual([
+      expect.objectContaining({ path: "src/target.ts" })
+    ]);
+    expect(result.contextRehydration?.rehydrated).not.toEqual([
+      expect.objectContaining({ path: "other/src/target.ts" })
+    ]);
+  });
+
+  it("promotes private and dollar-prefixed symbol hints", () => {
+    const target = createTestContextChunk({
+      id: "ctx_private_symbol",
+      path: "src/auth.ts",
+      text: `function _authorize() { return $middleware(); }\n${"x".repeat(500)}`
+    });
+    const unrelated = createTestContextChunk({
+      id: "ctx_private_noise",
+      path: "src/noise.ts",
+      text: "Unrelated source context."
+    });
+    const result = buildContextEnvelope({
+      store: createStore(":memory:"),
+      contextIndexStore: createMockContextIndexStore([unrelated, target], [unrelated.id]),
+      projectId: "demo",
+      sessionId: "session-rehydrate-private-symbol",
+      adapter: "mock",
+      prompt: "Update _authorize and $middleware.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated).toEqual([
+      expect.objectContaining({ path: "src/auth.ts", reason: "symbol_match" })
+    ]);
+  });
+
+  it("bypasses the score threshold for an explicitly selected target", () => {
+    const target = createTestContextChunk({
+      id: "ctx_selected_explicit",
+      path: "src/selected.ts",
+      text: `export function selected() { return true; }\n${"x".repeat(500)}`
+    });
+    const result = buildContextEnvelope({
+      store: createStore(":memory:"),
+      contextIndexStore: createMockContextIndexStore([target], [target.id]),
+      projectId: "demo",
+      sessionId: "session-rehydrate-explicit-score",
+      adapter: "mock",
+      prompt: "Update src/selected.ts.",
+      contextLimit: 1,
+      contextMinScore: 999,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated).toEqual([
+      expect.objectContaining({ path: "src/selected.ts" })
+    ]);
+  });
+
   it("reserves the context budget for an explicitly named lower-ranked chunk", () => {
     const store = createStore(":memory:");
     const noise = createTestContextChunk({
@@ -731,6 +814,35 @@ describe("context envelope", () => {
       path: "src/middleware.ts",
       reason: "path_match"
     });
+  });
+
+  it("caps explicit promotion work for large skipped indexes", () => {
+    const noise = createTestContextChunk({
+      id: "ctx_promotion_noise",
+      path: "src/noise.ts",
+      text: "Lexical noise."
+    });
+    const targets = Array.from({ length: 12 }, (_, index) =>
+      createTestContextChunk({
+        id: `ctx_promotion_target_${index}`,
+        path: `src/target-${index}.ts`,
+        text: `export function target${index}() { return true; }\n${"x".repeat(500)}`
+      })
+    );
+    const result = buildContextEnvelope({
+      store: createStore(":memory:"),
+      contextIndexStore: createMockContextIndexStore([noise, ...targets], [noise.id]),
+      projectId: "demo",
+      sessionId: "session-rehydrate-promotion-cap",
+      adapter: "mock",
+      prompt: `Update ${targets.map((target) => target.path).join(" and ")}.`,
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRetrieval?.skipped.filter((decision) => decision.reason === "not_relevant"))
+      .toHaveLength(2);
   });
 
   it("rehydrates a budget-pruned source chunk when the prompt names a matching symbol", () => {

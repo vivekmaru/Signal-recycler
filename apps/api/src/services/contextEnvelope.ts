@@ -14,6 +14,7 @@ import { recordMemoryInjection } from "./memoryInjection.js";
 import { retrieveRelevantMemories } from "./memoryRetrieval.js";
 
 const MAX_CONTEXT_SKIPPED_AUDIT_ENTRIES = 50;
+const MAX_EXPLICIT_CONTEXT_PROMOTIONS = 10;
 const EXPLICIT_CONTEXT_MATCH_REASON = "Explicitly matched a path or symbol in the prompt";
 const DEFAULT_CONTEXT_CHUNK_CHAR_LIMIT = 1200;
 const DEFAULT_CONTEXT_TOTAL_CHAR_LIMIT = 3600;
@@ -372,14 +373,17 @@ function prioritizeExplicitContextCandidates(input: {
     const chunk = input.contextIndexStore.getChunk(input.projectId, decision.chunkId);
     if (!chunk || !matchesExplicitContextHint(chunk, hints, input.workingDirectory)) return [];
     explicitIds.add(chunk.id);
-    return [decision];
+    return [{ ...decision, reason: EXPLICIT_CONTEXT_MATCH_REASON }];
   });
 
+  let promotedCount = 0;
   for (const decision of input.retrieval.skipped) {
+    if (promotedCount >= MAX_EXPLICIT_CONTEXT_PROMOTIONS) break;
     if (decision.reason !== "not_relevant") continue;
     const chunk = input.contextIndexStore.getChunk(input.projectId, decision.chunkId);
     if (!chunk || !matchesExplicitContextHint(chunk, hints, input.workingDirectory)) continue;
     explicitIds.add(chunk.id);
+    promotedCount += 1;
     explicit.push({
       chunkId: chunk.id,
       rank: input.retrieval.selected.length + explicit.length + 1,
@@ -416,9 +420,12 @@ function matchesExplicitContextHint(
   hints: RehydrationHints,
   workingDirectory: string | undefined
 ): boolean {
+  const lowerText = chunk.text.trim().toLowerCase();
+  const symbolPatterns = hints.symbols.map(buildIdentifierPattern);
   return (
     hints.paths.some((hint) => pathMatchesHint(chunk.path, hint, workingDirectory)) ||
-    hints.symbols.some((hint) => containsIdentifier(chunk.text.trim().toLowerCase(), hint))
+    ((chunk.sourceType === "source" || chunk.sourceType === "tests") &&
+      symbolPatterns.some((pattern) => pattern.test(lowerText)))
   );
 }
 
@@ -593,7 +600,7 @@ function extractRehydrationHints(query: string): RehydrationHints {
   const paths = extractPathHints(query);
   const symbols = Array.from(
     new Set(
-      (query.toLowerCase().match(/[a-z][a-z0-9_-]{3,}/g) ?? []).filter(
+      (query.toLowerCase().match(/[a-z_$][a-z0-9_$-]{3,}/g) ?? []).filter(
         (item) => !REHYDRATION_STOP_WORDS.has(item)
       )
     )
@@ -643,7 +650,11 @@ const REHYDRATION_STOP_WORDS = new Set([
   "from",
   "into",
   "json",
-  "body"
+  "body",
+  "fastify",
+  "session",
+  "routes",
+  "registered"
 ]);
 
 function pathMatchesHint(chunkPath: string, hint: string, workingDirectory?: string): boolean {
@@ -663,7 +674,7 @@ function pathMatchesHint(chunkPath: string, hint: string, workingDirectory?: str
       relativeHint.endsWith(`/${normalizedChunkPath}`)
     );
   }
-  return normalizedChunkPath === normalizedHint || normalizedChunkPath.endsWith(`/${normalizedHint}`);
+  return normalizedChunkPath === normalizedHint;
 }
 
 function normalizeHintPath(value: string): string {
@@ -691,10 +702,14 @@ function containsIdentifier(lowerText: string, hint: string): boolean {
 }
 
 function findIdentifierIndex(lowerText: string, hint: string): number {
-  const escapedHint = hint.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`(?:^|[^a-z0-9_$])(${escapedHint})(?![a-z0-9_$])`, "i").exec(lowerText);
+  const match = buildIdentifierPattern(hint).exec(lowerText);
   if (!match || match.index === undefined) return -1;
   return match.index + match[0].length - (match[1]?.length ?? 0);
+}
+
+function buildIdentifierPattern(hint: string): RegExp {
+  const escapedHint = hint.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^a-z0-9_$])(${escapedHint})(?![a-z0-9_$])`, "i");
 }
 
 function buildFocusedExcerpt(text: string, hint: string | null, maxChars: number, focusIndex?: number): string {
