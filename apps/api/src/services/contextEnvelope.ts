@@ -80,7 +80,7 @@ export function buildContextEnvelope(input: ContextEnvelopeInput) {
     limit: input.limit ?? 5
   });
 
-  input.store.createEvent({
+  recordContextEnvelopeEvent(input.store, {
     sessionId: input.sessionId,
     category: "memory_retrieval",
     title: `Retrieved ${retrieval.metrics.selectedMemories} of ${retrieval.metrics.approvedMemories} approved memories`,
@@ -148,6 +148,17 @@ function buildMemoryRetrievalSummary(selected: number, skipped: number): string 
   return `Selected ${selected} approved memor${selected === 1 ? "y" : "ies"}; skipped ${skipped}.`;
 }
 
+function recordContextEnvelopeEvent(
+  store: SignalRecyclerStore,
+  event: Parameters<SignalRecyclerStore["createEvent"]>[0]
+): void {
+  try {
+    store.createEvent(event);
+  } catch (error) {
+    console.warn(`[signal-recycler] Context envelope ${event.category} audit failed`, error);
+  }
+}
+
 function buildSourceContextEnvelope(input: ContextEnvelopeInput & { contextIndexStore: ContextIndexStore }) {
   const rawRetrieval = retrieveContextChunks({
     store: input.contextIndexStore,
@@ -169,7 +180,7 @@ function buildSourceContextEnvelope(input: ContextEnvelopeInput & { contextIndex
     query: input.prompt
   });
 
-  input.store.createEvent({
+  recordContextEnvelopeEvent(input.store, {
     sessionId: input.sessionId,
     category: "context_retrieval",
     title: `Retrieved ${retrieval.metrics.selectedChunks} of ${retrieval.metrics.indexedChunks} indexed context chunks`,
@@ -184,7 +195,7 @@ function buildSourceContextEnvelope(input: ContextEnvelopeInput & { contextIndex
   });
 
   if (chunks.length > 0) {
-    input.store.createEvent({
+    recordContextEnvelopeEvent(input.store, {
       sessionId: input.sessionId,
       category: "context_injection",
       title: `Injected ${chunks.length} context chunk${chunks.length === 1 ? "" : "s"}`,
@@ -211,7 +222,7 @@ function buildSourceContextEnvelope(input: ContextEnvelopeInput & { contextIndex
   }
 
   if (rehydration.rehydrated.length > 0) {
-    input.store.createEvent({
+    recordContextEnvelopeEvent(input.store, {
       sessionId: input.sessionId,
       category: "context_rehydration",
       title: `Rehydrated ${rehydration.rehydrated.length} pruned context chunk${rehydration.rehydrated.length === 1 ? "" : "s"}`,
@@ -501,9 +512,9 @@ function extractRehydrationHints(query: string): RehydrationHints {
   const paths = extractPathHints(query);
   const symbols = Array.from(
     new Set(
-      (query.toLowerCase().match(/[a-z][a-z0-9_-]{3,}/g) ?? [])
-        .filter((item) => !REHYDRATION_STOP_WORDS.has(item))
-        .slice(0, 16)
+      (query.toLowerCase().match(/[a-z][a-z0-9_-]{3,}/g) ?? []).filter(
+        (item) => !REHYDRATION_STOP_WORDS.has(item)
+      )
     )
   );
   return { paths, symbols };
@@ -577,15 +588,21 @@ function pathFocusHint(chunkPath: string, symbols: string[], lowerText: string):
 }
 
 function containsIdentifier(lowerText: string, hint: string): boolean {
+  return findIdentifierIndex(lowerText, hint) !== -1;
+}
+
+function findIdentifierIndex(lowerText: string, hint: string): number {
   const escapedHint = hint.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:^|[^a-z0-9_$])${escapedHint}(?![a-z0-9_$])`, "i").test(lowerText);
+  const match = new RegExp(`(?:^|[^a-z0-9_$])(${escapedHint})(?![a-z0-9_$])`, "i").exec(lowerText);
+  if (!match || match.index === undefined) return -1;
+  return match.index + match[0].length - (match[1]?.length ?? 0);
 }
 
 function buildFocusedExcerpt(text: string, hint: string | null, maxChars: number, focusIndex?: number): string {
   const normalized = text.trim();
   if (normalized.length <= maxChars) return normalized;
   const lower = normalized.toLowerCase();
-  const index = hint ? lower.indexOf(hint.toLowerCase()) : focusIndex ?? -1;
+  const index = hint ? findIdentifierIndex(lower, hint) : focusIndex ?? -1;
   const prefix = index > 0 ? "[truncated]\n" : "";
   const suffix = "\n[truncated]";
   const availableChars = Math.max(1, maxChars - prefix.length - suffix.length);

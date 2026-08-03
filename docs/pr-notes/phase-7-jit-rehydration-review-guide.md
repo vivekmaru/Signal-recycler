@@ -24,6 +24,9 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
   that were skipped for budget, then rehydrates a focused excerpt when the
   later prompt names the chunk's path or symbol. Path hints preserve literal
   case, support Windows separators, and support quoted paths containing spaces.
+- The selector uses identifier-boundary matching, preserves late prompt symbols,
+  focuses excerpts on bounded symbol occurrences, and isolates timeline audit
+  write failures from the primary envelope response.
 - Rehydrated excerpts share the remaining source-context character budget and
   retain source type, path, line range, hash, and indexed timestamp as raw
   references. The audit event stores provenance and matching metadata, while
@@ -52,6 +55,8 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
    source provenance (`path`, line range, hash, and indexed time).
 4. Confirm the Session Detail view renders source, count, token delta, and
    raw-reference metadata without treating the event as a normal agent reply.
+5. Confirm a failed timeline audit write does not discard an otherwise usable
+   rehydrated prompt.
 
 ## Verification
 
@@ -67,7 +72,7 @@ git diff --check
 
 Results on 2026-08-03:
 
-- `pnpm test`: passed (32 CLI, 278 API, and 70 web tests).
+- `pnpm test`: passed (32 CLI, 283 API, and 70 web tests).
 - `pnpm type-check`: passed for all workspaces.
 - `pnpm build`: passed for all workspaces.
 - API eval: passed, including `rehydration_task_success_delta=1`,

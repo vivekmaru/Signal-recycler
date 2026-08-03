@@ -852,6 +852,143 @@ describe("context envelope", () => {
     });
   });
 
+  it("uses the bounded symbol occurrence when a larger identifier appears first", () => {
+    const store = createStore(":memory:");
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-rehydrate-bounded-focus-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir: "/repo",
+      chunks: [
+        {
+          sourceType: "source",
+          path: "apps/web/src/middleware.ts",
+          lineStart: 1,
+          lineEnd: 80,
+          hash: "hash_rehydration_bounded_focus_0001",
+          mtimeMs: 1,
+          sizeBytes: 5000,
+          text: [
+            "const middlewareConfig = true;",
+            "export function middleware() { return new Response(\"Actionable\"); }",
+            ...Array.from({ length: 40 }, (_, index) => `const tail${index} = true;`)
+          ].join("\n"),
+          indexedAt: "2026-05-17T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const result = buildContextEnvelope({
+      store,
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-bounded-focus",
+      adapter: "mock",
+      prompt: "Update middleware in apps/web/src/middleware.ts.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.prompt).toContain("Actionable");
+  });
+
+  it("retains a late explicit symbol after many earlier prompt identifiers", () => {
+    const store = createStore(":memory:");
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-rehydrate-late-symbol-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir: "/repo",
+      chunks: [
+        {
+          sourceType: "source",
+          path: "src/late.ts",
+          lineStart: 1,
+          lineEnd: 40,
+          hash: "hash_rehydration_late_symbol_0001",
+          mtimeMs: 1,
+          sizeBytes: 5000,
+          text: `const body = "TargetLate";\n${"x".repeat(500)}`,
+          indexedAt: "2026-05-17T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const earlierIdentifiers = Array.from({ length: 16 }, (_, index) => `symbol${index}`).join(" ");
+    const result = buildContextEnvelope({
+      store,
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-late-symbol",
+      adapter: "mock",
+      prompt: `Explain body ${earlierIdentifiers} TargetLate.`,
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated[0]).toMatchObject({
+      reason: "symbol_match",
+      matchedHint: "targetlate"
+    });
+  });
+
+  it("keeps the primary envelope usable when rehydration audit persistence fails", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const store = createStore(":memory:");
+    const createEvent = store.createEvent;
+    store.createEvent = (event) => {
+      if (event.category === "context_rehydration") throw new Error("audit store unavailable");
+      return createEvent(event);
+    };
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-rehydrate-audit-failure-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir: "/repo",
+      chunks: [
+        {
+          sourceType: "source",
+          path: "apps/web/src/middleware.ts",
+          lineStart: 1,
+          lineEnd: 80,
+          hash: "hash_rehydration_audit_failure_0001",
+          mtimeMs: 1,
+          sizeBytes: 5000,
+          text: `export function middleware() { return new Response(\"Unauthorized\"); }\n${"x".repeat(500)}`,
+          indexedAt: "2026-05-17T00:00:00.000Z"
+        }
+      ]
+    });
+
+    try {
+      const result = buildContextEnvelope({
+        store,
+        contextIndexStore,
+        projectId: "demo",
+        sessionId: "session-rehydrate-audit-failure",
+        adapter: "mock",
+        prompt: "Update apps/web/src/middleware.ts.",
+        contextLimit: 1,
+        contextMaxTotalChars: 180,
+        contextRehydrationMaxChars: 180
+      });
+
+      expect(result.prompt).toContain("Unauthorized");
+      expect(result.contextRehydration?.rehydrated).toHaveLength(1);
+      expect(warn).toHaveBeenCalledWith(
+        "[signal-recycler] Context envelope context_rehydration audit failed",
+        expect.any(Error)
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("does not emit source context events when the context index is empty", () => {
     const store = createStore(":memory:");
     const contextIndexStore = createContextIndexStore(
