@@ -621,7 +621,7 @@ describe("context envelope", () => {
       projectId: "demo",
       sessionId: "session-rehydrate-windows-path",
       adapter: "mock",
-      prompt: "Update C:\\repo\\src\\middleware.ts.",
+      prompt: "Update src\\middleware.ts.",
       contextLimit: 1,
       contextMaxTotalChars: 180,
       contextRehydrationMaxChars: 180
@@ -892,6 +892,27 @@ describe("context envelope", () => {
     expect(result.contextRehydration?.rehydrated).toEqual([
       expect.objectContaining({ path: "src/foo.ts", reason: "path_match" })
     ]);
+  });
+
+  it("skips unresolved absolute path hints instead of using a suffix match", () => {
+    const unrelated = createTestContextChunk({
+      id: "ctx_unresolved_absolute_path",
+      path: "other/src/foo.ts",
+      text: `export function unrelated() { return true; }\n${"x".repeat(500)}`
+    });
+    const result = buildContextEnvelope({
+      store: createStore(":memory:"),
+      contextIndexStore: createMockContextIndexStore([unrelated], [unrelated.id]),
+      projectId: "demo",
+      sessionId: "session-rehydrate-unresolved-absolute",
+      adapter: "mock",
+      prompt: "Update /workspace/repo/src/foo.ts.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated).toEqual([]);
   });
 
   it("caps explicit promotion work for large skipped indexes", () => {

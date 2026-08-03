@@ -710,15 +710,9 @@ function pathMatchesHint(chunkPath: string, hint: string, workingDirectory?: str
       : null;
     const isWithinWorkingDirectory = normalizedWorkingDirectory &&
       (normalizedHint === normalizedWorkingDirectory || normalizedHint.startsWith(`${normalizedWorkingDirectory}/`))
-    const relativeHint = isWithinWorkingDirectory
-      ? normalizedHint.slice(normalizedWorkingDirectory.length).replace(/^\/+/, "")
-      : normalizedHint;
-    if (isWithinWorkingDirectory) return normalizedChunkPath === relativeHint;
-    return (
-      normalizedChunkPath === relativeHint ||
-      normalizedChunkPath.endsWith(`/${relativeHint}`) ||
-      relativeHint.endsWith(`/${normalizedChunkPath}`)
-    );
+    if (!isWithinWorkingDirectory) return false;
+    const relativeHint = normalizedHint.slice(normalizedWorkingDirectory.length).replace(/^\/+/, "");
+    return normalizedChunkPath === relativeHint;
   }
   return normalizedChunkPath === normalizedHint;
 }
