@@ -13,6 +13,7 @@ const contextCategories = new Set([
   "memory_injection",
   "context_retrieval",
   "context_injection",
+  "context_rehydration",
   "compression_result"
 ]);
 
@@ -82,7 +83,7 @@ export function DashboardView({
         <MetricTile
           label="Context activity"
           value={metrics.recentContextEvents}
-          detail="retrieval, injection, compression events"
+          detail="retrieval, injection, rehydration, and compression events"
         />
         <MetricTile label="Index and evals" value="Preview" detail="read-only placeholders; no fake indexing data">
           <div className="mt-3 flex flex-wrap gap-2">
@@ -156,7 +157,7 @@ export function DashboardView({
           <section className="rounded-md border border-stone-200 bg-white">
             <div className="border-b border-stone-200 p-4">
               <h2 className="font-semibold text-stone-950">Recent context activity</h2>
-              <p className="mt-1 text-xs text-stone-500">Recorded retrieval, injection, and compression events.</p>
+              <p className="mt-1 text-xs text-stone-500">Recorded retrieval, injection, rehydration, and compression events.</p>
             </div>
             {contextEvents.length === 0 ? (
               <EmptyState>No context events recorded yet.</EmptyState>

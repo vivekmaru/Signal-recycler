@@ -67,6 +67,7 @@ export const eventCategorySchema = z.enum([
   "memory_retrieval",
   "context_retrieval",
   "context_injection",
+  "context_rehydration",
   "file_change_artifact"
 ]);
 export type EventCategory = z.infer<typeof eventCategorySchema>;

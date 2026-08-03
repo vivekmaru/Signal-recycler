@@ -173,16 +173,17 @@ describe("session presenters", () => {
     ).toBe(1);
   });
 
-  it("counts source context retrieval and injection as dashboard context activity", () => {
+  it("counts source context retrieval, injection, and rehydration as dashboard context activity", () => {
     expect(
       buildDashboardMetrics({
         sessions: [session],
         events: [
           event({ id: "e1", category: "context_retrieval", title: "Retrieved context" }),
-          event({ id: "e2", category: "context_injection", title: "Injected context" })
+          event({ id: "e2", category: "context_injection", title: "Injected context" }),
+          event({ id: "e3", category: "context_rehydration", title: "Rehydrated context" })
         ],
         memories: []
       }).recentContextEvents
-    ).toBe(2);
+    ).toBe(3);
   });
 });

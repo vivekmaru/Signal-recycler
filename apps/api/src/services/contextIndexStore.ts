@@ -35,6 +35,8 @@ type ChunkIdRecord = {
   sourceType: ContextSourceType;
 };
 
+const MAX_PATH_LOOKUP_PARAMETERS = 100;
+
 export type ContextIndexStore = ReturnType<typeof createContextIndexStore>;
 
 export function createContextIndexStore(path: string) {
@@ -174,6 +176,24 @@ export function createContextIndexStore(path: string) {
         )
         .get(projectId, chunkId) as Record<string, unknown> | undefined;
       return row ? mapChunk(row) : null;
+    },
+
+    findChunksByPaths(projectId: string, paths: string[]): ContextChunk[] {
+      const normalizedPaths = Array.from(new Set(paths.filter((path) => path.length > 0))).slice(
+        0,
+        MAX_PATH_LOOKUP_PARAMETERS
+      );
+      if (normalizedPaths.length === 0) return [];
+      return db
+        .prepare(
+          `SELECT *
+           FROM context_chunks
+           WHERE project_id = ?
+             AND path IN (${normalizedPaths.map(() => "?").join(", ")})
+           ORDER BY path ASC, line_start ASC`
+        )
+        .all(projectId, ...normalizedPaths)
+        .map((row) => mapChunk(row as Record<string, unknown>));
     },
 
     listChunkIds(projectId: string, sourceTypes?: ContextSourceType[]): ChunkIdRecord[] {

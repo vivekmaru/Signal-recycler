@@ -353,7 +353,11 @@ function inferAdapterFromExecutionEvents(events: TimelineEvent[]): AgentAdapter 
 }
 
 function isAdapterExecutionEvent(event: TimelineEvent): boolean {
-  return event.category === "memory_injection" || event.category === "context_injection";
+  return (
+    event.category === "memory_injection" ||
+    event.category === "context_injection" ||
+    event.category === "context_rehydration"
+  );
 }
 
 function adapterFromMetadata(value: unknown): AgentAdapter | null {

@@ -636,6 +636,10 @@ export function createStore(path: string) {
         indexes,
         tables
       };
+    },
+
+    close(): void {
+      db.close();
     }
   };
 }

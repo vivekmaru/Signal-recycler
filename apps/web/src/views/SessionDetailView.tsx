@@ -37,6 +37,7 @@ const contextCategories = new Set<TimelineEvent["category"]>([
   "memory_injection",
   "context_retrieval",
   "context_injection",
+  "context_rehydration",
   "compression_result"
 ]);
 
@@ -813,6 +814,21 @@ function ContextMetadata({
           )}
         </div>
         <RetrievalDecisionList label="Injected source" records={sources} onOpenContextChunk={onOpenContextChunk} />
+      </div>
+    );
+  }
+
+  if (event.category === "context_rehydration") {
+    const sources = metadataRecords(event.metadata["sources"]);
+    const metrics = metadataRecord(event.metadata["metrics"]);
+    return (
+      <div className="mt-3 space-y-3">
+        <div className="grid gap-3 lg:grid-cols-3">
+          <MetadataBlock label="Rehydrated" value={metadataScalar(metrics["rehydratedChunks"]) ?? String(sources.length)} />
+          <MetadataBlock label="Tokens added" value={metadataScalar(metrics["tokensAdded"]) ?? "unknown"} />
+          <MetadataBlock label="Budget delta" value={metadataScalar(metrics["tokenBudgetDelta"]) ?? "unknown"} />
+        </div>
+        <RetrievalDecisionList label="Rehydrated source" records={sources} onOpenContextChunk={onOpenContextChunk} />
       </div>
     );
   }
