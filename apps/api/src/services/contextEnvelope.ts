@@ -498,13 +498,7 @@ type RehydrationHints = {
 };
 
 function extractRehydrationHints(query: string): RehydrationHints {
-  const paths = Array.from(
-    new Set(
-      (query.match(/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+/g) ?? [])
-        .map((item) => item.replace(/^[`'"]+|[`'",.:;!?]+$/g, ""))
-        .filter(Boolean)
-    )
-  );
+  const paths = extractPathHints(query);
   const symbols = Array.from(
     new Set(
       (query.toLowerCase().match(/[a-z][a-z0-9_-]{3,}/g) ?? [])
@@ -513,6 +507,27 @@ function extractRehydrationHints(query: string): RehydrationHints {
     )
   );
   return { paths, symbols };
+}
+
+function extractPathHints(query: string): string[] {
+  const paths = new Set<string>();
+  const quotedPathPattern = /([`'"])([^`'"]*[\\/][^`'"]+)\1/g;
+  for (const match of query.matchAll(quotedPathPattern)) {
+    const pathHint = cleanPathHint(match[2] ?? "");
+    if (pathHint) paths.add(pathHint);
+  }
+
+  const unquotedPathPattern = /(?:[A-Za-z0-9_.-]+(?:\/|\\))+[A-Za-z0-9_.-]+/g;
+  for (const match of query.matchAll(unquotedPathPattern)) {
+    const pathHint = cleanPathHint(match[0]);
+    if (pathHint) paths.add(pathHint);
+  }
+
+  return Array.from(paths);
+}
+
+function cleanPathHint(value: string): string {
+  return value.replace(/^[`'"]+|[`'",.:;!?]+$/g, "").trim();
 }
 
 const REHYDRATION_STOP_WORDS = new Set([

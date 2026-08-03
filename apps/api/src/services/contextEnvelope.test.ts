@@ -546,6 +546,88 @@ describe("context envelope", () => {
     ).not.toHaveProperty("excerpt");
   });
 
+  it("rehydrates a quoted path containing spaces", () => {
+    const store = createStore(":memory:");
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-rehydrate-spaced-path-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir: "/repo",
+      chunks: [
+        {
+          sourceType: "source",
+          path: "src/components/My File.ts",
+          lineStart: 1,
+          lineEnd: 40,
+          hash: "hash_rehydration_spaced_path_0001",
+          mtimeMs: 1,
+          sizeBytes: 5000,
+          text: `export function MyFile() { return new Response("spaced"); }\n${"x".repeat(500)}`,
+          indexedAt: "2026-05-17T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const result = buildContextEnvelope({
+      store,
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-spaced-path",
+      adapter: "mock",
+      prompt: 'Update "src/components/My File.ts".',
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated[0]).toMatchObject({
+      path: "src/components/My File.ts",
+      reason: "path_match"
+    });
+  });
+
+  it("normalizes Windows path separators while preserving path identity", () => {
+    const store = createStore(":memory:");
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-rehydrate-windows-path-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir: "/repo",
+      chunks: [
+        {
+          sourceType: "source",
+          path: "src/middleware.ts",
+          lineStart: 1,
+          lineEnd: 40,
+          hash: "hash_rehydration_windows_path_0001",
+          mtimeMs: 1,
+          sizeBytes: 5000,
+          text: `export function middleware() { return true; }\n${"x".repeat(500)}`,
+          indexedAt: "2026-05-17T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const result = buildContextEnvelope({
+      store,
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-windows-path",
+      adapter: "mock",
+      prompt: "Update src\\middleware.ts.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated[0]).toMatchObject({
+      path: "src/middleware.ts",
+      reason: "path_match"
+    });
+  });
+
   it("rehydrates a budget-pruned source chunk when the prompt names a matching symbol", () => {
     const store = createStore(":memory:");
     const contextIndexStore = createContextIndexStore(

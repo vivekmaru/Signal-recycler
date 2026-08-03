@@ -22,7 +22,8 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
 
 - `apps/api/src/services/contextEnvelope.ts` identifies context-index chunks
   that were skipped for budget, then rehydrates a focused excerpt when the
-  later prompt names the chunk's path or symbol.
+  later prompt names the chunk's path or symbol. Path hints preserve literal
+  case, support Windows separators, and support quoted paths containing spaces.
 - Rehydrated excerpts share the remaining source-context character budget and
   retain source type, path, line range, hash, and indexed timestamp as raw
   references. The audit event stores provenance and matching metadata, while
