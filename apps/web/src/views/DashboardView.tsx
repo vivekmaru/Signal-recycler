@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { MemoryRecord, SessionRecord, TimelineEvent } from "@signal-recycler/shared";
 import { Badge, type BadgeTone } from "../components/Badge";
 import { Button } from "../components/Button";
@@ -30,19 +31,34 @@ export function DashboardView({
   onOpenSession: (sessionId: string) => void;
   onOpenMemory: () => void;
 }) {
-  const metrics = buildDashboardMetrics({ sessions, events, eventsBySession, memories });
-  const recentSessions = [...sessions]
-    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
-    .slice(0, 5)
-    .map((session) => summarizeSession(session, eventsBySession.get(session.id) ?? [], memories));
-  const pendingMemories = memories
-    .filter((memory) => memory.status === "pending")
-    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
-    .slice(0, 4);
-  const contextEvents = events
-    .filter((event) => contextCategories.has(event.category))
-    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
-    .slice(0, 6);
+  const metrics = useMemo(
+    () => buildDashboardMetrics({ sessions, events, eventsBySession, memories }),
+    [sessions, events, eventsBySession, memories]
+  );
+  const recentSessions = useMemo(
+    () =>
+      [...sessions]
+        .sort((left, right) => (right.createdAt < left.createdAt ? -1 : right.createdAt > left.createdAt ? 1 : 0)) // PERF: ISO-8601 strings sort lexicographically
+        .slice(0, 5)
+        .map((session) => summarizeSession(session, eventsBySession.get(session.id) ?? [], memories)),
+    [sessions, eventsBySession, memories]
+  );
+  const pendingMemories = useMemo(
+    () =>
+      memories
+        .filter((memory) => memory.status === "pending")
+        .sort((left, right) => (right.createdAt < left.createdAt ? -1 : right.createdAt > left.createdAt ? 1 : 0)) // PERF: ISO-8601 strings sort lexicographically
+        .slice(0, 4),
+    [memories]
+  );
+  const contextEvents = useMemo(
+    () =>
+      events
+        .filter((event) => contextCategories.has(event.category))
+        .sort((left, right) => (right.createdAt < left.createdAt ? -1 : right.createdAt > left.createdAt ? 1 : 0)) // PERF: ISO-8601 strings sort lexicographically
+        .slice(0, 6),
+    [events]
+  );
 
   return (
     <div className="space-y-5">
