@@ -509,6 +509,10 @@ describe("context envelope", () => {
       ]
     });
     expect(result.contextRehydration?.rehydrated[0]?.excerpt.length).toBeLessThanOrEqual(180);
+    expect(result.contextRehydration?.metrics).toMatchObject({
+      contextBudgetChars: 180,
+      tokenBudgetDelta: 0
+    });
     expect(result.contextRetrieval).toMatchObject({
       selected: [],
       skipped: [expect.objectContaining({ reason: "budget_exceeded" })]
@@ -537,6 +541,9 @@ describe("context envelope", () => {
         ]
       }
     });
+    expect(
+      (events.find((event) => event.category === "context_rehydration")?.metadata.sources as Array<Record<string, unknown>>)[0]
+    ).not.toHaveProperty("excerpt");
   });
 
   it("rehydrates a budget-pruned source chunk when the prompt names a matching symbol", () => {
@@ -587,6 +594,179 @@ describe("context envelope", () => {
           matchedHint: "middleware"
         })
       ]
+    });
+  });
+
+  it("rehydrates content removed by the per-chunk truncation limit", () => {
+    const store = createStore(":memory:");
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-rehydrate-truncated-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir: "/repo",
+      chunks: [
+        {
+          sourceType: "source",
+          path: "apps/web/src/long.ts",
+          lineStart: 1,
+          lineEnd: 40,
+          hash: "hash_rehydration_truncated_0001",
+          mtimeMs: 1,
+          sizeBytes: 5000,
+          text: [
+            ...Array.from({ length: 8 }, (_, index) => `const filler${index} = "${"x".repeat(80)}";`),
+            "export function TargetHandler() { return new Response(\"target\"); }",
+            ...Array.from({ length: 20 }, (_, index) => `const tail${index} = "${"y".repeat(80)}";`)
+          ].join("\n"),
+          indexedAt: "2026-05-17T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const result = buildContextEnvelope({
+      store,
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-truncated",
+      adapter: "mock",
+      prompt: "Update apps/web/src/long.ts TargetHandler.",
+      contextLimit: 1,
+      contextMaxChunkChars: 120,
+      contextMaxTotalChars: 500,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextChunkIds).toHaveLength(1);
+    expect(result.prompt).toContain("TargetHandler");
+    expect(result.contextRehydration?.rehydrated).toMatchObject([
+      expect.objectContaining({
+        path: "apps/web/src/long.ts",
+        reason: "path_match",
+        focusHint: "targethandler"
+      })
+    ]);
+  });
+
+  it("does not treat a case-mismatched path as the requested file", () => {
+    const store = createStore(":memory:");
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-rehydrate-case-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir: "/repo",
+      chunks: [
+        {
+          sourceType: "source",
+          path: "src/foo.ts",
+          lineStart: 1,
+          lineEnd: 40,
+          hash: "hash_rehydration_case_0001",
+          mtimeMs: 1,
+          sizeBytes: 5000,
+          text: `export const lowerTarget = true;\n${"x".repeat(500)}`,
+          indexedAt: "2026-05-17T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const result = buildContextEnvelope({
+      store,
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-case",
+      adapter: "mock",
+      prompt: "Inspect src/Foo.ts.",
+      contextLimit: 1,
+      contextMaxChunkChars: 120,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated).toEqual([]);
+  });
+
+  it("requires identifier boundaries for symbol-triggered rehydration", () => {
+    const store = createStore(":memory:");
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-rehydrate-boundary-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir: "/repo",
+      chunks: [
+        {
+          sourceType: "source",
+          path: "src/auth.ts",
+          lineStart: 1,
+          lineEnd: 40,
+          hash: "hash_rehydration_boundary_0001",
+          mtimeMs: 1,
+          sizeBytes: 5000,
+          text: `const body = "notUnauthorized";\n${"x".repeat(500)}`,
+          indexedAt: "2026-05-17T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const result = buildContextEnvelope({
+      store,
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-boundary",
+      adapter: "mock",
+      prompt: "Explain unauthorized body.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated).toEqual([]);
+  });
+
+  it("focuses a path-triggered excerpt on the path's symbol instead of a later generic term", () => {
+    const store = createStore(":memory:");
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-rehydrate-focus-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir: "/repo",
+      chunks: [
+        {
+          sourceType: "source",
+          path: "apps/web/src/middleware.ts",
+          lineStart: 1,
+          lineEnd: 80,
+          hash: "hash_rehydration_focus_0001",
+          mtimeMs: 1,
+          sizeBytes: 5000,
+          text: [
+            "export function middleware() { return new Response(\"Unauthorized\"); }",
+            ...Array.from({ length: 40 }, (_, index) => `const errors${index} = true;`)
+          ].join("\n"),
+          indexedAt: "2026-05-17T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const result = buildContextEnvelope({
+      store,
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-focus",
+      adapter: "mock",
+      prompt: "Explain middleware errors in apps/web/src/middleware.ts.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.prompt).toContain("Unauthorized");
+    expect(result.contextRehydration?.rehydrated[0]).toMatchObject({
+      matchedHint: "apps/web/src/middleware.ts",
+      focusHint: "middleware"
     });
   });
 

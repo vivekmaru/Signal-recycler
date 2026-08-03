@@ -30,6 +30,7 @@ type RehydratedContextChunk = {
   indexedAt: string;
   reason: ContextRehydrationReason;
   matchedHint: string;
+  focusHint: string | null;
   excerpt: string;
   rawReference: {
     chunkId: string;
@@ -48,6 +49,8 @@ type ContextRehydrationResult = {
   metrics: {
     rehydratedChunks: number;
     tokensAdded: number;
+    contextChars: number;
+    contextBudgetChars: number;
     tokenBudgetDelta: number;
   };
 };
@@ -213,13 +216,13 @@ function buildSourceContextEnvelope(input: ContextEnvelopeInput & { contextIndex
       category: "context_rehydration",
       title: `Rehydrated ${rehydration.rehydrated.length} pruned context chunk${rehydration.rehydrated.length === 1 ? "" : "s"}`,
       body: rehydration.rehydrated
-        .map((chunk) => `- ${chunk.reason}: ${formatRehydratedChunkLocation(chunk)}`)
+        .map((chunk) => `- ${chunk.reason}: ${formatChunkLocation(chunk)}`)
         .join("\n"),
       metadata: {
         projectId: input.projectId,
         adapter: input.adapter,
         reason: "jit_path_or_symbol_match",
-        sources: rehydration.rehydrated,
+        sources: rehydration.rehydrated.map(({ excerpt: _excerpt, ...source }) => source),
         metrics: rehydration.metrics,
         retrieval: buildContextRetrievalAudit(retrieval)
       }
@@ -294,15 +297,11 @@ function formatChunkLocation(chunk: Pick<ContextChunk, "path" | "lineStart" | "l
   return `${chunk.path}:${chunk.lineStart}-${chunk.lineEnd}`;
 }
 
-function formatRehydratedChunkLocation(chunk: Pick<RehydratedContextChunk, "path" | "lineStart" | "lineEnd">): string {
-  return `${chunk.path}:${chunk.lineStart}-${chunk.lineEnd}`;
-}
-
 function renderRehydratedContextBlock(chunks: RehydratedContextChunk[]): string {
   const body = chunks
     .map((chunk, index) =>
       [
-        `${index + 1}. [${chunk.sourceType}] ${escapeEnvelopeText(formatRehydratedChunkLocation(chunk))} hash=${escapeEnvelopeText(chunk.hash)} reason=${chunk.reason} match=${escapeEnvelopeText(chunk.matchedHint)}`,
+        `${index + 1}. [${chunk.sourceType}] ${escapeEnvelopeText(formatChunkLocation(chunk))} hash=${escapeEnvelopeText(chunk.hash)} reason=${chunk.reason} match=${escapeEnvelopeText(chunk.matchedHint)}${chunk.focusHint ? ` focus=${escapeEnvelopeText(chunk.focusHint)}` : ""}`,
         escapeEnvelopeText(chunk.excerpt)
       ].join("\n")
     )
@@ -320,7 +319,9 @@ function renderRehydratedContextBlock(chunks: RehydratedContextChunk[]): string 
 function truncateChunkText(text: string, maxChars: number): string {
   const normalized = text.trim();
   if (normalized.length <= maxChars) return normalized;
-  return `${normalized.slice(0, maxChars).trimEnd()}\n[truncated]`;
+  const marker = "\n[truncated]";
+  if (maxChars <= marker.length) return marker.slice(0, maxChars);
+  return `${normalized.slice(0, maxChars - marker.length).trimEnd()}${marker}`;
 }
 
 function escapeEnvelopeText(text: string): string {
@@ -378,7 +379,8 @@ function selectInjectableContextChunks(input: {
       continue;
     }
 
-    const chunkChars = Math.min(chunk.text.trim().length, input.maxChunkChars);
+    const chunkText = chunk.text.trim();
+    const chunkChars = truncateChunkText(chunkText, input.maxChunkChars).length;
     if (usedChars + chunkChars > input.maxTotalChars) {
       skipped.push({ chunkId: decision.chunkId, reason: "budget_exceeded" });
       const remainingChars = input.maxTotalChars - usedChars;
@@ -397,6 +399,22 @@ function selectInjectableContextChunks(input: {
     chunks.push(chunk);
     selected.push(decision);
     usedChars += chunkChars;
+
+    if (chunkText.length > input.maxChunkChars) {
+      const rehydratedChunk = buildRehydratedContextChunk({
+        chunk,
+        hints,
+        maxChars: Math.min(
+          input.maxRehydrationChars,
+          input.maxTotalChars - usedChars
+        ),
+        hiddenTextStart: Math.max(0, input.maxChunkChars - "\n[truncated]".length)
+      });
+      if (rehydratedChunk) {
+        rehydrated.push(rehydratedChunk);
+        usedChars += rehydratedChunk.excerpt.length;
+      }
+    }
   }
 
   return {
@@ -407,7 +425,9 @@ function selectInjectableContextChunks(input: {
       metrics: {
         rehydratedChunks: rehydrated.length,
         tokensAdded: estimateTokens(rehydrated.map((chunk) => chunk.excerpt).join("\n\n")),
-        tokenBudgetDelta: 0
+        contextChars: usedChars,
+        contextBudgetChars: input.maxTotalChars,
+        tokenBudgetDelta: Math.max(0, Math.ceil((usedChars - input.maxTotalChars) / 4))
       }
     },
     retrieval: {
@@ -427,19 +447,29 @@ function buildRehydratedContextChunk(input: {
   chunk: ContextChunk;
   hints: RehydrationHints;
   maxChars: number;
+  hiddenTextStart?: number;
 }): RehydratedContextChunk | null {
   if (input.maxChars < 80) return null;
 
+  const normalizedText = input.chunk.text.trim();
+  const lowerText = normalizedText.toLowerCase();
   const pathHint = input.hints.paths.find((hint) => pathMatchesHint(input.chunk.path, hint));
-  const symbolHint = input.hints.symbols.find((hint) => chunkMatchesSymbol(input.chunk, hint));
+  const symbolHint = input.hints.symbols.find((hint) => containsIdentifier(lowerText, hint));
+  const hiddenText = input.hiddenTextStart === undefined ? lowerText : lowerText.slice(input.hiddenTextStart);
+  const hiddenSymbolHint = input.hiddenTextStart === undefined
+    ? symbolHint
+    : input.hints.symbols.find((hint) => containsIdentifier(hiddenText, hint));
   const matchedHint = pathHint ?? symbolHint;
-  if (!matchedHint) return null;
+  if (!matchedHint || (input.hiddenTextStart !== undefined && !pathHint && !hiddenSymbolHint)) return null;
 
   const reason: ContextRehydrationReason = pathHint ? "path_match" : "symbol_match";
-  const excerptHint =
-    [...input.hints.symbols].reverse().find((hint) => textIncludes(input.chunk.text, hint)) ??
-    matchedHint;
-  const excerpt = buildFocusedExcerpt(input.chunk.text, excerptHint, input.maxChars);
+  const focusHint: string | null = pathHint
+    ? pathFocusHint(input.chunk.path, input.hints.symbols, lowerText) ?? hiddenSymbolHint ?? null
+    : symbolHint ?? null;
+  const focusIndex = focusHint
+    ? lowerText.indexOf(focusHint.toLowerCase())
+    : input.hiddenTextStart;
+  const excerpt = buildFocusedExcerpt(input.chunk.text, focusHint, input.maxChars, focusIndex);
   if (!excerpt) return null;
 
   const rawReference = {
@@ -456,6 +486,7 @@ function buildRehydratedContextChunk(input: {
     ...rawReference,
     reason,
     matchedHint,
+    focusHint: focusHint ?? null,
     excerpt,
     rawReference
   };
@@ -487,6 +518,8 @@ function extractRehydrationHints(query: string): RehydrationHints {
 const REHYDRATION_STOP_WORDS = new Set([
   "change",
   "include",
+  "errors",
+  "error",
   "request",
   "requests",
   "context",
@@ -513,28 +546,37 @@ function pathMatchesHint(chunkPath: string, hint: string): boolean {
 }
 
 function normalizeHintPath(value: string): string {
-  return value.replace(/\\/g, "/").replace(/^\.?\//, "").toLowerCase();
+  return value.replace(/\\/g, "/").replace(/^\.?\//, "");
 }
 
-function chunkMatchesSymbol(chunk: ContextChunk, hint: string): boolean {
-  return textIncludes(chunk.path, hint) || textIncludes(chunk.text, hint);
+function pathFocusHint(chunkPath: string, symbols: string[], lowerText: string): string | null {
+  const basename = chunkPath.split(/[\\/]/).at(-1)?.replace(/\.[^.]+$/, "") ?? "";
+  const pathTerms = basename.split(/[^A-Za-z0-9_$]+/).filter((term) => term.length >= 4);
+  const sourceSymbols = symbols.filter((hint) => containsIdentifier(lowerText, hint));
+  return (
+    sourceSymbols.find((hint) => !pathTerms.includes(hint) && !REHYDRATION_STOP_WORDS.has(hint)) ??
+    sourceSymbols.find((hint) => !REHYDRATION_STOP_WORDS.has(hint)) ??
+    pathTerms.find((hint) => containsIdentifier(lowerText, hint)) ??
+    null
+  );
 }
 
-function textIncludes(text: string, hint: string): boolean {
-  return text.toLowerCase().includes(hint.toLowerCase());
+function containsIdentifier(lowerText: string, hint: string): boolean {
+  const escapedHint = hint.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^a-z0-9_$])${escapedHint}(?![a-z0-9_$])`, "i").test(lowerText);
 }
 
-function buildFocusedExcerpt(text: string, hint: string, maxChars: number): string {
+function buildFocusedExcerpt(text: string, hint: string | null, maxChars: number, focusIndex?: number): string {
   const normalized = text.trim();
   if (normalized.length <= maxChars) return normalized;
   const lower = normalized.toLowerCase();
-  const index = lower.indexOf(hint.toLowerCase());
+  const index = hint ? lower.indexOf(hint.toLowerCase()) : focusIndex ?? -1;
   const prefix = index > 0 ? "[truncated]\n" : "";
   const suffix = "\n[truncated]";
   const availableChars = Math.max(1, maxChars - prefix.length - suffix.length);
   if (index === -1) return `${normalized.slice(0, availableChars).trimEnd()}${suffix}`;
 
-  const halfWindow = Math.max(0, Math.floor((availableChars - hint.length) / 2));
+  const halfWindow = Math.max(0, Math.floor((availableChars - (hint?.length ?? 0)) / 2));
   const start = Math.max(0, index - halfWindow);
   const end = Math.min(normalized.length, start + availableChars);
   const excerpt = normalized.slice(start, end).trim();

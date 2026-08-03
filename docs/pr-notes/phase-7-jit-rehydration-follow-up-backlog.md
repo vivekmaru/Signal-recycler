@@ -36,3 +36,13 @@ session that displays a real `context_rehydration` timeline event.
 
 Concrete next action: add a focused browser smoke fixture that opens Session
 Detail and asserts the provenance block for a rehydrated source excerpt.
+
+### Node module registration deprecation warning
+
+Web tests, the web build, and the local eval command currently emit Node's
+`DEP0205` warning for the runtime module registration API. It is non-blocking
+for Phase 7, but should not be allowed to become a failing warning in CI.
+
+Concrete next action: identify the dependency or loader that registers the
+deprecated hook, upgrade or replace it, and verify the warning-free workspace
+test and eval commands.

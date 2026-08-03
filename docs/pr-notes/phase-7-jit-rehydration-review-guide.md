@@ -25,7 +25,8 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
   later prompt names the chunk's path or symbol.
 - Rehydrated excerpts share the remaining source-context character budget and
   retain source type, path, line range, hash, and indexed timestamp as raw
-  references.
+  references. The audit event stores provenance and matching metadata, while
+  the injected excerpt stays out of the persisted event payload.
 - `apps/api/src/services/turnProcessor.ts` exposes the optional
   `SIGNAL_RECYCLER_CONTEXT_REHYDRATION_CHAR_LIMIT` cap.
 - `apps/api/src/evals/suites/rehydrationEval.ts` proves the fixture result and
@@ -65,11 +66,13 @@ git diff --check
 
 Results on 2026-08-03:
 
-- `pnpm test`: passed (32 CLI, 270 API, and 70 web tests).
+- `pnpm test`: passed (32 CLI, 278 API, and 70 web tests).
 - `pnpm type-check`: passed for all workspaces.
 - `pnpm build`: passed for all workspaces.
 - API eval: passed, including `rehydration_task_success_delta=1`,
-  `rehydration_token_budget_delta=0`, and `rehydration_audit_events=1`.
+  `rehydration_token_budget_delta=0`, and `rehydration_audit_events=1`. The
+  fixture compares a deterministic simulated task output and equivalent
+  baseline/rehydrated context runs against the same 180-character budget.
 - The existing Node `DEP0205` deprecation warning appears during web and eval
   execution; it does not fail a command.
 
@@ -81,6 +84,8 @@ Results on 2026-08-03:
   than a durable cross-turn table of every prior pruning decision.
 - Browser-level coverage of a live rehydration event remains manual; presenter
   and API contracts are covered by automated tests.
+- The local Node runtime emits `DEP0205` during web and eval execution; this is
+  tracked in the follow-up backlog as dependency/runtime cleanup.
 
 ## Explicitly Out Of Scope
 
