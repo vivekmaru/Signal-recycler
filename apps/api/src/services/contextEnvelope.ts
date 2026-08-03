@@ -14,6 +14,7 @@ import { recordMemoryInjection } from "./memoryInjection.js";
 import { retrieveRelevantMemories } from "./memoryRetrieval.js";
 
 const MAX_CONTEXT_SKIPPED_AUDIT_ENTRIES = 50;
+const EXPLICIT_CONTEXT_MATCH_REASON = "Explicitly matched a path or symbol in the prompt";
 const DEFAULT_CONTEXT_CHUNK_CHAR_LIMIT = 1200;
 const DEFAULT_CONTEXT_TOTAL_CHAR_LIMIT = 3600;
 const DEFAULT_REHYDRATED_CONTEXT_CHAR_LIMIT = 600;
@@ -168,8 +169,16 @@ function buildSourceContextEnvelope(input: ContextEnvelopeInput & { contextIndex
   });
   if (rawRetrieval.metrics.indexedChunks === 0) return null;
 
-  const { chunks, retrieval, rehydration } = selectInjectableContextChunks({
+  const retrieval = prioritizeExplicitContextCandidates({
     retrieval: rawRetrieval,
+    contextIndexStore: input.contextIndexStore,
+    projectId: input.projectId,
+    workingDirectory: input.workingDirectory,
+    query: input.prompt
+  });
+
+  const { chunks, retrieval: selectedRetrieval, rehydration } = selectInjectableContextChunks({
+    retrieval,
     contextIndexStore: input.contextIndexStore,
     projectId: input.projectId,
     workingDirectory: input.workingDirectory,
@@ -190,7 +199,7 @@ function buildSourceContextEnvelope(input: ContextEnvelopeInput & { contextIndex
     ),
     metadata: {
       projectId: input.projectId,
-      ...buildContextRetrievalAudit(retrieval)
+      ...buildContextRetrievalAudit(selectedRetrieval)
     }
   });
 
@@ -216,7 +225,7 @@ function buildSourceContextEnvelope(input: ContextEnvelopeInput & { contextIndex
           hash: chunk.hash,
           indexedAt: chunk.indexedAt
         })),
-        retrieval: buildContextRetrievalAudit(retrieval)
+        retrieval: buildContextRetrievalAudit(selectedRetrieval)
       }
     });
   }
@@ -235,12 +244,12 @@ function buildSourceContextEnvelope(input: ContextEnvelopeInput & { contextIndex
         reason: "jit_path_or_symbol_match",
         sources: rehydration.rehydrated.map(({ excerpt: _excerpt, ...source }) => source),
         metrics: rehydration.metrics,
-        retrieval: buildContextRetrievalAudit(retrieval)
+        retrieval: buildContextRetrievalAudit(selectedRetrieval)
       }
     });
   }
 
-  return { retrieval, chunks, rehydration };
+  return { retrieval: selectedRetrieval, chunks, rehydration };
 }
 
 function buildContextRetrievalSummary(selected: number, skipped: number): string {
@@ -350,6 +359,69 @@ function buildContextRetrievalAudit(retrieval: ContextRetrievalResult) {
   };
 }
 
+function prioritizeExplicitContextCandidates(input: {
+  retrieval: ContextRetrievalResult;
+  contextIndexStore: ContextIndexStore;
+  projectId: string;
+  workingDirectory: string | undefined;
+  query: string;
+}): ContextRetrievalResult {
+  const hints = extractRehydrationHints(input.query);
+  const explicitIds = new Set<string>();
+  const explicit = input.retrieval.selected.flatMap((decision) => {
+    const chunk = input.contextIndexStore.getChunk(input.projectId, decision.chunkId);
+    if (!chunk || !matchesExplicitContextHint(chunk, hints, input.workingDirectory)) return [];
+    explicitIds.add(chunk.id);
+    return [decision];
+  });
+
+  for (const decision of input.retrieval.skipped) {
+    if (decision.reason !== "not_relevant") continue;
+    const chunk = input.contextIndexStore.getChunk(input.projectId, decision.chunkId);
+    if (!chunk || !matchesExplicitContextHint(chunk, hints, input.workingDirectory)) continue;
+    explicitIds.add(chunk.id);
+    explicit.push({
+      chunkId: chunk.id,
+      rank: input.retrieval.selected.length + explicit.length + 1,
+      score: Number.MAX_SAFE_INTEGER,
+      reason: EXPLICIT_CONTEXT_MATCH_REASON,
+      sourceType: chunk.sourceType,
+      path: chunk.path,
+      lineStart: chunk.lineStart,
+      lineEnd: chunk.lineEnd,
+      hash: chunk.hash
+    });
+  }
+
+  if (explicitIds.size === 0) return input.retrieval;
+  const selected = [
+    ...explicit,
+    ...input.retrieval.selected.filter((decision) => !explicitIds.has(decision.chunkId))
+  ];
+  const skipped = input.retrieval.skipped.filter((decision) => !explicitIds.has(decision.chunkId));
+  return {
+    ...input.retrieval,
+    selected,
+    skipped,
+    metrics: {
+      ...input.retrieval.metrics,
+      selectedChunks: selected.length,
+      skippedChunks: skipped.length
+    }
+  };
+}
+
+function matchesExplicitContextHint(
+  chunk: ContextChunk,
+  hints: RehydrationHints,
+  workingDirectory: string | undefined
+): boolean {
+  return (
+    hints.paths.some((hint) => pathMatchesHint(chunk.path, hint, workingDirectory)) ||
+    hints.symbols.some((hint) => containsIdentifier(chunk.text.trim().toLowerCase(), hint))
+  );
+}
+
 function selectInjectableContextChunks(input: {
   retrieval: ContextRetrievalResult;
   contextIndexStore: ContextIndexStore;
@@ -370,8 +442,12 @@ function selectInjectableContextChunks(input: {
 
   for (const decision of input.retrieval.selected) {
     if (decision.score < input.minScore) {
-      skipped.push({ chunkId: decision.chunkId, reason: "score_below_threshold" });
-      continue;
+      if (decision.reason === EXPLICIT_CONTEXT_MATCH_REASON) {
+        // Explicit targets bypass lexical score thresholds.
+      } else {
+        skipped.push({ chunkId: decision.chunkId, reason: "score_below_threshold" });
+        continue;
+      }
     }
 
     const chunk = input.contextIndexStore.getChunk(input.projectId, decision.chunkId);
@@ -398,7 +474,8 @@ function selectInjectableContextChunks(input: {
       const rehydratedChunk = buildRehydratedContextChunk({
         chunk,
         hints,
-        maxChars: Math.min(input.maxRehydrationChars, remainingChars)
+        maxChars: Math.min(input.maxRehydrationChars, remainingChars),
+        workingDirectory: input.workingDirectory
       });
       if (rehydratedChunk) {
         rehydrated.push(rehydratedChunk);
@@ -419,7 +496,8 @@ function selectInjectableContextChunks(input: {
           input.maxRehydrationChars,
           input.maxTotalChars - usedChars
         ),
-        hiddenTextStart: Math.max(0, input.maxChunkChars - "\n[truncated]".length)
+        hiddenTextStart: Math.max(0, input.maxChunkChars - "\n[truncated]".length),
+        workingDirectory: input.workingDirectory
       });
       if (rehydratedChunk) {
         rehydrated.push(rehydratedChunk);
@@ -459,12 +537,15 @@ function buildRehydratedContextChunk(input: {
   hints: RehydrationHints;
   maxChars: number;
   hiddenTextStart?: number;
+  workingDirectory?: string | undefined;
 }): RehydratedContextChunk | null {
   if (input.maxChars < 80) return null;
 
   const normalizedText = input.chunk.text.trim();
   const lowerText = normalizedText.toLowerCase();
-  const pathHint = input.hints.paths.find((hint) => pathMatchesHint(input.chunk.path, hint));
+  const pathHint = input.hints.paths.find((hint) =>
+    pathMatchesHint(input.chunk.path, hint, input.workingDirectory)
+  );
   const symbolHint = input.hints.symbols.find((hint) => containsIdentifier(lowerText, hint));
   const hiddenText = input.hiddenTextStart === undefined ? lowerText : lowerText.slice(input.hiddenTextStart);
   const hiddenSymbolHint = input.hiddenTextStart === undefined
@@ -528,7 +609,7 @@ function extractPathHints(query: string): string[] {
     if (pathHint) paths.add(pathHint);
   }
 
-  const unquotedPathPattern = /(?:[A-Za-z0-9_.-]+(?:\/|\\))+[A-Za-z0-9_.-]+/g;
+  const unquotedPathPattern = new RegExp(String.raw`(?:/|[A-Za-z]:[/\\])?(?:[A-Za-z0-9_.-]+(?:[/\\])+)+[A-Za-z0-9_.-]+`, "g");
   for (const match of query.matchAll(unquotedPathPattern)) {
     const pathHint = cleanPathHint(match[0]);
     if (pathHint) paths.add(pathHint);
@@ -565,14 +646,32 @@ const REHYDRATION_STOP_WORDS = new Set([
   "body"
 ]);
 
-function pathMatchesHint(chunkPath: string, hint: string): boolean {
+function pathMatchesHint(chunkPath: string, hint: string, workingDirectory?: string): boolean {
   const normalizedChunkPath = normalizeHintPath(chunkPath);
   const normalizedHint = normalizeHintPath(hint);
+  if (isAbsolutePathHint(normalizedHint)) {
+    const normalizedWorkingDirectory = workingDirectory
+      ? normalizeHintPath(workingDirectory).replace(/\/$/, "")
+      : null;
+    const relativeHint = normalizedWorkingDirectory &&
+      (normalizedHint === normalizedWorkingDirectory || normalizedHint.startsWith(`${normalizedWorkingDirectory}/`))
+      ? normalizedHint.slice(normalizedWorkingDirectory.length).replace(/^\/+/, "")
+      : normalizedHint;
+    return (
+      normalizedChunkPath === relativeHint ||
+      normalizedChunkPath.endsWith(`/${relativeHint}`) ||
+      relativeHint.endsWith(`/${normalizedChunkPath}`)
+    );
+  }
   return normalizedChunkPath === normalizedHint || normalizedChunkPath.endsWith(`/${normalizedHint}`);
 }
 
 function normalizeHintPath(value: string): string {
-  return value.replace(/\\/g, "/").replace(/^\.?\//, "");
+  return value.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+function isAbsolutePathHint(value: string): boolean {
+  return value.startsWith("/") || /^[A-Za-z]:\//.test(value);
 }
 
 function pathFocusHint(chunkPath: string, symbols: string[], lowerText: string): string | null {

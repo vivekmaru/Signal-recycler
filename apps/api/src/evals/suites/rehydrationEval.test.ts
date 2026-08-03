@@ -103,4 +103,41 @@ describe("rehydration eval", () => {
     );
     expect(closed).toBe(true);
   });
+
+  it("isolates cases that reuse the same project and path", () => {
+    const firstSource = [
+      'export function middleware() { return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 }); }',
+      ...Array.from({ length: 30 }, (_, index) => `const firstFiller${index} = "${"x".repeat(40)}";`)
+    ].join("\n");
+    const secondSource = [
+      'export function middleware() { return new Response("Denied", { status: 403 }); }',
+      ...Array.from({ length: 30 }, (_, index) => `const secondFiller${index} = "${"y".repeat(40)}";`)
+    ].join("\n");
+
+    const result = runRehydrationEval({
+      cases: [
+        {
+          id: "rehydration.same-path-first",
+          title: "First source variant",
+          projectId: "shared-project",
+          path: "src/middleware.ts",
+          prompt: "Update src/middleware.ts.",
+          sourceText: firstSource
+        },
+        {
+          id: "rehydration.same-path-second",
+          title: "Second source variant",
+          projectId: "shared-project",
+          path: "src/middleware.ts",
+          prompt: "Update src/middleware.ts.",
+          sourceText: secondSource
+        }
+      ]
+    });
+
+    expect(result.cases.map((testCase) => [testCase.id, testCase.status])).toEqual([
+      ["rehydration.same-path-first", "pass"],
+      ["rehydration.same-path-second", "fail"]
+    ]);
+  });
 });

@@ -63,12 +63,16 @@ export function runRehydrationEval(input: RunRehydrationEvalInput = {}): EvalSui
     });
   }
 
-  let contextIndexStore: ContextIndexStore | undefined;
-  let result: EvalSuiteResult;
-  let phase: "setup" | "eval" = "setup";
-  try {
-    contextIndexStore = (input.storeFactory ?? createContextIndexStore)(":memory:");
-    for (const testCase of activeCases) {
+  const envelopeBuilder = input.envelopeBuilder ?? buildContextEnvelope;
+  const factory = input.storeFactory ?? createContextIndexStore;
+  const cases: EvalCaseResult[] = [];
+  const errorMetrics = [];
+
+  for (const testCase of activeCases) {
+    let contextIndexStore: ContextIndexStore | undefined;
+    let phase: "setup" | "eval" = "setup";
+    try {
+      contextIndexStore = factory(":memory:");
       contextIndexStore.upsertChunks({
         projectId: testCase.projectId,
         workdir: "/rehydration-eval",
@@ -86,60 +90,44 @@ export function runRehydrationEval(input: RunRehydrationEvalInput = {}): EvalSui
           }
         ]
       });
-    }
-
-    phase = "eval";
-    const envelopeBuilder = input.envelopeBuilder ?? buildContextEnvelope;
-    const cases = activeCases.map((testCase) =>
-      runRehydrationCase(testCase, contextIndexStore as ContextIndexStore, envelopeBuilder)
-    );
-    result = suiteResult({
-      id: "rehydration",
-      title: "JIT Rehydration",
-      cases,
-      metrics: aggregateMetrics(cases)
-    });
-  } catch (error) {
-    result = suiteResult({
-      id: "rehydration",
-      title: "JIT Rehydration",
-      cases: [
+      phase = "eval";
+      cases.push(runRehydrationCase(testCase, contextIndexStore, envelopeBuilder));
+    } catch (error) {
+      const failureId = activeCases.length === 1 ? `rehydration.${phase}` : `${testCase.id}.${phase}`;
+      cases.push(
         failedCase(
-          `rehydration.${phase}`,
+          failureId,
           phase === "setup" ? "Rehydration eval setup" : "Rehydration eval execution",
           `${phase}_error=${errorSummary(error)}`,
-          {
-          error: errorDetails(error)
-          }
+          { error: errorDetails(error) }
         )
-      ],
-      metrics: [metric(`rehydration_${phase}_errors`, 1, "errors")]
-    });
-  }
-
-  let closeError: unknown;
-  if (contextIndexStore) {
-    try {
-      contextIndexStore.close();
-    } catch (error) {
-      closeError = error;
+      );
+      errorMetrics.push(metric(`rehydration_${phase}_errors`, 1, "errors"));
+    } finally {
+      if (contextIndexStore) {
+        try {
+          contextIndexStore.close();
+        } catch (error) {
+          cases.push(
+            failedCase(
+              `${testCase.id}.close`,
+              "Rehydration eval store close",
+              `close_error=${errorSummary(error)}`,
+              { error: errorDetails(error) }
+            )
+          );
+          errorMetrics.push(metric("rehydration_close_errors", 1, "errors"));
+        }
+      }
     }
   }
-  if (closeError) {
-    result = suiteResult({
-      id: result.id,
-      title: result.title,
-      cases: [
-        ...result.cases,
-        failedCase("rehydration.close", "Rehydration eval store close", `close_error=${errorSummary(closeError)}`, {
-          error: errorDetails(closeError)
-        })
-      ],
-      metrics: [...(result.metrics ?? []), metric("rehydration_close_errors", 1, "errors")]
-    });
-  }
 
-  return result;
+  return suiteResult({
+    id: "rehydration",
+    title: "JIT Rehydration",
+    cases,
+    metrics: [...aggregateMetrics(cases), ...errorMetrics]
+  });
 }
 
 function runRehydrationCase(

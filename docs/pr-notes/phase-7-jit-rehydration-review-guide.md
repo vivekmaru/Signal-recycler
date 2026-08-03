@@ -23,10 +23,13 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
 - `apps/api/src/services/contextEnvelope.ts` identifies context-index chunks
   that were skipped for budget, then rehydrates a focused excerpt when the
   later prompt names the chunk's path or symbol. Path hints preserve literal
-  case, support Windows separators, and support quoted paths containing spaces.
+  case, support Windows drive/separator forms, quoted paths containing spaces,
+  and absolute paths relativized against the configured workdir.
 - The selector uses identifier-boundary matching, preserves late prompt symbols,
-  focuses excerpts on bounded symbol occurrences, and isolates timeline audit
-  write failures from the primary envelope response.
+  focuses excerpts on bounded symbol occurrences, promotes explicit path/symbol
+  candidates that fall outside lexical top-k, reserves budget for those
+  candidates, and isolates timeline audit write failures from the primary
+  envelope response.
 - Rehydrated excerpts share the remaining source-context character budget and
   retain source type, path, line range, hash, and indexed timestamp as raw
   references. The audit event stores provenance and matching metadata, while
@@ -34,7 +37,8 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
 - `apps/api/src/services/turnProcessor.ts` exposes the optional
   `SIGNAL_RECYCLER_CONTEXT_REHYDRATION_CHAR_LIMIT` cap.
 - `apps/api/src/evals/suites/rehydrationEval.ts` proves the fixture result and
-  emits the Phase 7 metrics.
+  emits the Phase 7 metrics. Each eval case now owns an isolated context index,
+  so same-project/same-path fixtures cannot overwrite one another.
 
 ### Dashboard audit surface
 
@@ -50,7 +54,8 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
 1. Confirm only fresh, locally indexed source or documentation chunks can be
    rehydrated.
 2. Confirm the rehydrated excerpt cannot exceed the remaining total-context
-   character budget and remains focused on the referenced path or symbol.
+   character budget, and that explicit path/symbol candidates are recovered
+   even when lexical top-k or earlier injected chunks would otherwise hide them.
 3. Confirm the rehydration event includes its decision reason and immutable
    source provenance (`path`, line range, hash, and indexed time).
 4. Confirm the Session Detail view renders source, count, token delta, and
@@ -72,7 +77,7 @@ git diff --check
 
 Results on 2026-08-03:
 
-- `pnpm test`: passed (32 CLI, 283 API, and 70 web tests).
+- `pnpm test`: passed (32 CLI, 287 API, and 70 web tests).
 - `pnpm type-check`: passed for all workspaces.
 - `pnpm build`: passed for all workspaces.
 - API eval: passed, including `rehydration_task_success_delta=1`,

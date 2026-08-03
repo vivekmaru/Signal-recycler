@@ -1,11 +1,12 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { type ContextChunk } from "@signal-recycler/shared";
 import { createStore } from "../store.js";
 import { buildContextEnvelope } from "./contextEnvelope.js";
 import { scanContextIndex } from "./contextIndexScanner.js";
-import { createContextIndexStore } from "./contextIndexStore.js";
+import { createContextIndexStore, type ContextIndexStore } from "./contextIndexStore.js";
 
 function createContextStoreWithChunks() {
   const store = createContextIndexStore(
@@ -616,7 +617,111 @@ describe("context envelope", () => {
       projectId: "demo",
       sessionId: "session-rehydrate-windows-path",
       adapter: "mock",
-      prompt: "Update src\\middleware.ts.",
+      prompt: "Update C:\\repo\\src\\middleware.ts.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated[0]).toMatchObject({
+      path: "src/middleware.ts",
+      reason: "path_match"
+    });
+  });
+
+  it("promotes an explicitly named path that falls outside lexical top-k", () => {
+    const store = createStore(":memory:");
+    const target = createTestContextChunk({
+      id: "ctx_target_outside_top_k",
+      path: "src/target.ts",
+      text: `export function target() { return "target"; }\n${"x".repeat(500)}`
+    });
+    const noise = createTestContextChunk({
+      id: "ctx_noise_top_k",
+      path: "src/noise.ts",
+      text: "Lexically selected but not explicitly requested."
+    });
+    const contextIndexStore = createMockContextIndexStore([noise, target], [noise.id]);
+
+    const result = buildContextEnvelope({
+      store,
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-explicit-top-k",
+      adapter: "mock",
+      prompt: "Update src/target.ts.",
+      contextLimit: 1,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated).toEqual([
+      expect.objectContaining({ path: "src/target.ts", reason: "path_match" })
+    ]);
+  });
+
+  it("reserves the context budget for an explicitly named lower-ranked chunk", () => {
+    const store = createStore(":memory:");
+    const noise = createTestContextChunk({
+      id: "ctx_noise_budget",
+      path: "src/noise.ts",
+      text: "n".repeat(180)
+    });
+    const target = createTestContextChunk({
+      id: "ctx_target_budget",
+      path: "src/target.ts",
+      text: `export function target() { return "target"; }\n${"x".repeat(500)}`
+    });
+    const contextIndexStore = createMockContextIndexStore([noise, target], [noise.id, target.id]);
+
+    const result = buildContextEnvelope({
+      store,
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-explicit-budget",
+      adapter: "mock",
+      prompt: "Update src/target.ts.",
+      contextLimit: 2,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextChunkIds).toEqual([]);
+    expect(result.contextRehydration?.rehydrated).toEqual([
+      expect.objectContaining({ path: "src/target.ts", reason: "path_match" })
+    ]);
+    expect(result.contextRetrieval?.skipped).toEqual(expect.arrayContaining([
+      expect.objectContaining({ chunkId: noise.id, reason: "budget_exceeded" })
+    ]));
+  });
+
+  it("relativizes an absolute path hint against the configured workdir", () => {
+    const workdir = mkdtempSync(join(tmpdir(), "ctx-envelope-absolute-path-"));
+    mkdirSync(join(workdir, "src"), { recursive: true });
+    const sourceText = `export function middleware() { return true; }\n${"x".repeat(500)}\n`;
+    writeFileSync(join(workdir, "src/middleware.ts"), sourceText);
+    const scanned = scanContextIndex({
+      projectId: "demo",
+      workdir,
+      indexedAt: "2026-05-17T00:00:00.000Z"
+    });
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-absolute-index-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir,
+      chunks: scanned.chunks.map(({ projectId: _projectId, ...chunk }) => chunk)
+    });
+
+    const result = buildContextEnvelope({
+      store: createStore(":memory:"),
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-absolute-path",
+      adapter: "mock",
+      prompt: `Update ${join(workdir, "src/middleware.ts")}.`,
+      workingDirectory: workdir,
       contextLimit: 1,
       contextMaxTotalChars: 180,
       contextRehydrationMaxChars: 180
@@ -1142,4 +1247,35 @@ function countOccurrences(value: string, needle: string): number {
     index = value.indexOf(needle, index + needle.length);
   }
   return count;
+}
+
+function createTestContextChunk(input: Pick<ContextChunk, "id" | "path" | "text">): ContextChunk {
+  return {
+    id: input.id,
+    projectId: "demo",
+    sourceType: "source",
+    path: input.path,
+    lineStart: 1,
+    lineEnd: input.text.split("\n").length,
+    hash: `${input.id}_hash_0001`,
+    mtimeMs: 0,
+    sizeBytes: input.text.length,
+    text: input.text,
+    indexedAt: "2026-05-17T00:00:00.000Z"
+  };
+}
+
+function createMockContextIndexStore(chunks: ContextChunk[], selectedIds: string[]): ContextIndexStore {
+  const chunksById = new Map(chunks.map((chunk) => [chunk.id, chunk]));
+  return {
+    search: () => selectedIds.flatMap((id, index) => {
+      const chunk = chunksById.get(id);
+      return chunk
+        ? [{ chunk, rank: index + 1, score: 1 }]
+        : [];
+    }),
+    getChunk: (_projectId: string, chunkId: string) => chunksById.get(chunkId) ?? null,
+    listChunkIds: () => chunks.map(({ id, sourceType }) => ({ id, sourceType })),
+    close: () => undefined
+  } as unknown as ContextIndexStore;
 }
