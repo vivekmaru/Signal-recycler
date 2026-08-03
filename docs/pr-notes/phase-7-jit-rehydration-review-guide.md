@@ -24,8 +24,9 @@ context envelope. Phase 8 cloud sync is explicitly deferred.
   that were skipped for budget, then rehydrates a focused excerpt when the
   later prompt names the chunk's path or symbol. Path hints preserve literal
   case, support Windows drive/separator forms, quoted paths containing spaces,
-  and absolute paths relativized against the configured workdir. Exact path
-  candidates use indexed project-relative lookup before bounded symbol scans.
+  and absolute paths relativized against the configured workdir. Relativized
+  paths require exact project-relative matches, and exact path candidates use
+  indexed lookup before bounded symbol scans.
 - The selector uses identifier-boundary matching, preserves late prompt symbols,
   focuses excerpts on bounded symbol occurrences, promotes explicit path/symbol
   candidates that fall outside lexical top-k, requires exact relative-path
@@ -83,7 +84,7 @@ git diff --check
 
 Results on 2026-08-03:
 
-- `pnpm test`: passed (32 CLI, 294 API, and 70 web tests).
+- `pnpm test`: passed (32 CLI, 295 API, and 70 web tests).
 - `pnpm type-check`: passed for all workspaces.
 - `pnpm build`: passed for all workspaces.
 - API eval: passed, including `rehydration_task_success_delta=1`,

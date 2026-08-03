@@ -708,10 +708,12 @@ function pathMatchesHint(chunkPath: string, hint: string, workingDirectory?: str
     const normalizedWorkingDirectory = workingDirectory
       ? normalizeHintPath(workingDirectory).replace(/\/$/, "")
       : null;
-    const relativeHint = normalizedWorkingDirectory &&
+    const isWithinWorkingDirectory = normalizedWorkingDirectory &&
       (normalizedHint === normalizedWorkingDirectory || normalizedHint.startsWith(`${normalizedWorkingDirectory}/`))
+    const relativeHint = isWithinWorkingDirectory
       ? normalizedHint.slice(normalizedWorkingDirectory.length).replace(/^\/+/, "")
       : normalizedHint;
+    if (isWithinWorkingDirectory) return normalizedChunkPath === relativeHint;
     return (
       normalizedChunkPath === relativeHint ||
       normalizedChunkPath.endsWith(`/${relativeHint}`) ||

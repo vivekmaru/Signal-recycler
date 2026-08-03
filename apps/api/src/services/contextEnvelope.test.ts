@@ -854,6 +854,46 @@ describe("context envelope", () => {
     });
   });
 
+  it("requires an exact project-relative match for absolute paths under the workdir", () => {
+    const workdir = mkdtempSync(join(tmpdir(), "ctx-envelope-absolute-exact-"));
+    mkdirSync(join(workdir, "src"), { recursive: true });
+    mkdirSync(join(workdir, "other/src"), { recursive: true });
+    const targetText = `export function foo() { return "target"; }\n${"x".repeat(500)}\n`;
+    const unrelatedText = `export function foo() { return "unrelated"; }\n${"y".repeat(500)}\n`;
+    writeFileSync(join(workdir, "src/foo.ts"), targetText);
+    writeFileSync(join(workdir, "other/src/foo.ts"), unrelatedText);
+    const scanned = scanContextIndex({
+      projectId: "demo",
+      workdir,
+      indexedAt: "2026-05-17T00:00:00.000Z"
+    });
+    const contextIndexStore = createContextIndexStore(
+      join(mkdtempSync(join(tmpdir(), "ctx-envelope-absolute-exact-index-")), "context.sqlite")
+    );
+    contextIndexStore.upsertChunks({
+      projectId: "demo",
+      workdir,
+      chunks: scanned.chunks.map(({ projectId: _projectId, ...chunk }) => chunk)
+    });
+
+    const result = buildContextEnvelope({
+      store: createStore(":memory:"),
+      contextIndexStore,
+      projectId: "demo",
+      sessionId: "session-rehydrate-absolute-exact",
+      adapter: "mock",
+      prompt: `Update ${join(workdir, "src/foo.ts")}.`,
+      workingDirectory: workdir,
+      contextLimit: 2,
+      contextMaxTotalChars: 180,
+      contextRehydrationMaxChars: 180
+    });
+
+    expect(result.contextRehydration?.rehydrated).toEqual([
+      expect.objectContaining({ path: "src/foo.ts", reason: "path_match" })
+    ]);
+  });
+
   it("caps explicit promotion work for large skipped indexes", () => {
     const noise = createTestContextChunk({
       id: "ctx_promotion_noise",
