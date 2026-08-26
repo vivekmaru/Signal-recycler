@@ -3328,6 +3328,46 @@ describe("api", () => {
     });
   });
 
+  it("protects against SSRF authority shifts on proxy routes by ensuring strict upstream origin matching", async () => {
+    let capturedUrl: string | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        capturedUrl = url;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+
+    const app = await createApp({
+      ...TEST_APP_OPTIONS,
+      store: createStore(":memory:"),
+      upstreamBaseUrl: "https://api.openai.com/v1/",
+      codexRunner: {
+        run: async () => ({ finalResponse: "ok", items: [] })
+      }
+    });
+
+    const cases = [
+      { tail: "/@malicious.com", expectedUrl: "https://api.openai.com/v1/@malicious.com" },
+      { tail: "//malicious.com", expectedUrl: "https://api.openai.com/v1/malicious.com" },
+      { tail: "\\\\malicious.com", expectedUrl: "https://api.openai.com/v1/malicious.com" },
+      { tail: "/chat/completions", expectedUrl: "https://api.openai.com/v1/chat/completions" },
+      { tail: "/?param=1", expectedUrl: "https://api.openai.com/v1?param=1" },
+      { tail: "/", expectedUrl: "https://api.openai.com/v1" }
+    ];
+
+    for (const { tail, expectedUrl } of cases) {
+      capturedUrl = undefined;
+      const response = await app.inject({
+        method: "GET",
+        url: `/proxy${tail}`
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(capturedUrl).toBe(expectedUrl);
+    }
+  });
+
   it("does not reject proxy requests before the handler when content-length is stale", async () => {
     vi.stubGlobal(
       "fetch",
