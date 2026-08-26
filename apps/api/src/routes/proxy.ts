@@ -30,10 +30,11 @@ export async function registerProxyRoutes(
     let upstreamUrl: string;
     try {
       const parsedBase = new URL(upstreamBaseUrl);
-      const rawUrl = `${upstreamBaseUrl.replace(/\/$/, "")}${tail}`;
+      const safeTail = tail.replace(/^\/+/, "");
+      const rawUrl = `${upstreamBaseUrl.replace(/\/$/, "")}/${safeTail}`;
       const parsedUrl = new URL(rawUrl);
       if (parsedUrl.origin !== parsedBase.origin) {
-        request.log.warn({ tail, upstreamBaseUrl }, "SSRF attempt blocked: origin mismatch");
+        request.log.warn({ safeTail, upstreamBaseUrl }, "SSRF attempt blocked: origin mismatch");
         return reply.code(400).send({ error: "Invalid proxy URL" });
       }
       upstreamUrl = parsedUrl.toString();
